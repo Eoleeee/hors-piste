@@ -2173,17 +2173,18 @@ let run = null; // slalom en cours
 function slalomStep(dt) {
   if (state !== 'play' || S.ride) { run = null; return; }
   if (!run) {
-    for (const c of SLALOMS) { const g = c.gates[0]; if (Math.hypot(S.x - g.x, S.z - g.z) < 3.5) { run = { c, i: 1, t: 0, pen: 0 }; toast(c.name, 'Chrono lancé'); sfx.click(); break; } }
+    for (const c of SLALOMS) { const g = c.gates[0]; if (Math.hypot(S.x - g.x, S.z - g.z) < 3.5) { run = { c, i: 1, t: 0, pen: 0, rec: [], gh: loadGhost(c.name) }; toast(c.name, run.gh ? 'Chrono lancé · bats ton fantôme' : 'Chrono lancé'); sfx.click(); break; } }
     return;
   }
   run.t += dt;
+  if (run.t >= run.rec.length / 4 * GH_DT) run.rec.push(+S.x.toFixed(1), +S.y.toFixed(1), +S.z.toFixed(1), +S.h.toFixed(2));
   const g = run.c.gates[run.i], d = Math.hypot(S.x - g.x, S.z - g.z), ahead = (S.x - g.x) * g.dx + (S.z - g.z) * g.dz;
   if (d < 3.2) { run.i++; sfx.click(); }
   else if (ahead > 3) { run.i++; run.pen += 3; toast('Porte manquée', '+3 s'); }
   else if (d > 90 || run.t > 300) { toast('Slalom abandonné', run.c.name); run = null; return; }
   if (run && run.i >= run.c.gates.length) {
     const tt = run.t + run.pen, prev = slalomBest[run.c.name], rec = !prev || tt < prev;
-    if (rec && !ADM.used) { slalomBest[run.c.name] = tt; try { localStorage.setItem('hp-slalom', JSON.stringify(slalomBest)); } catch (_) {} }
+    if (rec && !ADM.used) { slalomBest[run.c.name] = tt; try { localStorage.setItem('hp-slalom', JSON.stringify(slalomBest)); localStorage.setItem('hp-ghost-' + run.c.name, JSON.stringify(run.rec)); } catch (_) {} }
     toast(tt.toFixed(2) + ' s', (rec ? 'Nouveau record · ' : '') + run.c.name + (run.pen ? ' · pénalités ' + run.pen + ' s' : ''));
     sfx.trick(rec ? 5 : 3); run = null; renderDefis();
   }
@@ -2431,6 +2432,66 @@ function achievementsStep(dt) {
   if (Object.keys(carnet).length >= 5) unlock('especes');
   if (Object.keys(slalomBest).length) unlock('slalom');
 }
+// ---------- Fantôme de slalom : rejoue ton meilleur passage ----------
+const GH_DT = .1;
+function loadGhost(name) { try { const r = JSON.parse(localStorage.getItem('hp-ghost-' + name) || 'null'); return Array.isArray(r) && r.length >= 8 ? r : null; } catch (e) { return null; } }
+const ghostK = makeSkier(0x9fd8ff);
+ghostK.g.traverse(o => { if (o.isMesh) { o.material = o.material.clone(); o.material.transparent = true; o.material.opacity = .35; o.material.depthWrite = false; o.castShadow = false; } });
+ghostK.g.visible = false; scene.add(ghostK.g);
+function ghostStep(dt) {
+  const r = run?.gh;
+  if (!r) { ghostK.g.visible = false; return; }
+  const n = r.length / 4, f = Math.min(run.t / GH_DT, n - 1.001), i = Math.floor(f), u = f - i, a = i * 4, b = a + 4;
+  const L = k => r[a + k] + (r[b + k] - r[a + k]) * u;
+  ghostK.g.visible = true;
+  ghostK.g.position.set(L(0), L(1), L(2)); ghostK.g.rotation.set(0, r[a + 3] + wrap(r[b + 3] - r[a + 3]) * u, 0);
+  poseSkier(ghostK, ghostPose, dt);
+}
+// ---------- Feu d'artifice la nuit au-dessus des villages ----------
+const FW = [0xffd27a, 0xff6a7a, 0x8ae6ff, 0xb9ff8a].map(c => ({ ...makePts(360, c), v: new Float32Array(360 * 3), l: new Float32Array(360), i: 0 }));
+const rockets = [];
+let fwT = 2; const fwDir = new THREE.Vector3();
+function fwBoom(x, y, z) {
+  const f = FW[Math.floor(Math.random() * FW.length)], sp = 7 + Math.random() * 4;
+  for (let k = 0; k < 90; k++) {
+    const j = f.i = (f.i + 1) % f.N, th = Math.random() * Math.PI * 2, ph = Math.acos(2 * Math.random() - 1), s = sp * (.85 + Math.random() * .15);
+    f.P[j * 3] = x; f.P[j * 3 + 1] = y; f.P[j * 3 + 2] = z;
+    f.v[j * 3] = Math.sin(ph) * Math.cos(th) * s; f.v[j * 3 + 1] = Math.cos(ph) * s; f.v[j * 3 + 2] = Math.sin(ph) * Math.sin(th) * s;
+    f.l[j] = 1.6 + Math.random() * .8; f.Z[j] = .4;
+  }
+  const d = Math.hypot(x - S.x, y - S.y, z - S.z);
+  if (d < 700) setTimeout(() => { burst('lowpass', 900, 1.2, .5 * (1 - d / 700), 120); thud(90, .6, .4 * (1 - d / 700)); }, d / 340 * 1000);
+}
+function fireworksStep(dt) {
+  const v = state === 'play' && E.night > .6 && weather < .6 && VILLAGES.find(v => Math.hypot(v.x - S.x, v.z - S.z) < 650);
+  if (v && (fwT -= dt) < 0) {
+    fwT = .8 + Math.random() * 2.2;
+    // vue plongeante : on tire devant la caméra, assez bas pour rester dans le cadre
+    fwDir.set((Math.random() - .5) * 1.2, -.5 + Math.random() * .5, .5).unproject(cam).sub(cam.position);
+    const tg = fwDir.y < -.01 ? Math.min((S.y - cam.position.y) / fwDir.y, 200) : 60, x = cam.position.x + fwDir.x * tg, z = cam.position.z + fwDir.z * tg;
+    rockets.push({ x, y: H(x, z) + 1, z, vy: 15 + Math.random() * 4, f: FW[Math.floor(Math.random() * FW.length)] });
+    burst('highpass', 2500, .5, .06, 6000);
+  }
+  for (let k = rockets.length - 1; k >= 0; k--) {
+    const r = rockets[k]; r.y += r.vy * dt; r.vy -= 18 * dt;
+    const j = r.f.i = (r.f.i + 1) % r.f.N; r.f.P[j * 3] = r.x; r.f.P[j * 3 + 1] = r.y; r.f.P[j * 3 + 2] = r.z; r.f.v.fill(0, j * 3, j * 3 + 3); r.f.l[j] = .35; r.f.Z[j] = .3;
+    if (r.vy < 4) { fwBoom(r.x, r.y, r.z); rockets.splice(k, 1); }
+  }
+  for (const f of FW) {
+    let any = false;
+    for (let j = 0; j < f.N; j++) {
+      if (f.l[j] <= 0) { f.A[j] = 0; continue; }
+      any = true; f.l[j] -= dt; const dr = Math.exp(-1.6 * dt);
+      f.v[j * 3] *= dr; f.v[j * 3 + 1] = f.v[j * 3 + 1] * dr - 6 * dt; f.v[j * 3 + 2] *= dr;
+      f.P[j * 3] += f.v[j * 3] * dt; f.P[j * 3 + 1] += f.v[j * 3 + 1] * dt; f.P[j * 3 + 2] += f.v[j * 3 + 2] * dt;
+      f.A[j] = clamp(f.l[j], 0, 1) * (.75 + Math.random() * .25);
+    }
+    f.o.visible = any;
+    if (any) ['position', 'a', 'sz'].forEach(a => f.g.attributes[a].needsUpdate = true);
+  }
+}
+// self-check : un fantôme enregistré se relit sans NaN
+{ const save = run; run = { t: .15, gh: [0, 1, 0, 0, 10, 2, 10, 1, 20, 3, 20, 2] }; ghostStep(0); console.assert(Math.abs(ghostK.g.position.x - 15) < 1e-6, 'ghost interp'); run = save; ghostK.g.visible = false; }
 // ---------- Menu : onglets, réglages ----------
 const tabs = { tabPlay: 'subKeys', tabOnline: 'subOnline', tabDefis: 'subDefis', tabFish: 'subFish', tabSet: 'subSet' };
 for (const [b, sub] of Object.entries(tabs)) $(b).addEventListener('click', () => {
@@ -2720,7 +2781,7 @@ function frame(t) {
   else if (state === 'crash') crashStep(dt);
   updateChunks(S.x, S.z, false);
   updateLifts(t / 1000);
-  updateFish(t / 1000); updateFires(t / 1000); flakesStep(t / 1000); slalomStep(dt); ambienceStep(dt);
+  updateFish(t / 1000); updateFires(t / 1000); flakesStep(t / 1000); slalomStep(dt); ghostStep(dt); fireworksStep(dt); ambienceStep(dt);
   updateAnimals(dt); updateBirds(t / 1000); achievementsStep(dt);
   updateVillagers(dt); updateNpcSkiers(dt);
   if (mapRow < MAPN) buildMapRows(6);

@@ -48,3 +48,5 @@ Un seul fichier : `index.html`. Three.js r128 est chargé depuis cdnjs. Les sons
 - **Faune** : chamois, lièvres, vols d'oiseaux.
 - **18 succès** dans l'onglet Défis.
 - **H** : cache l'interface (photos).
+- **Fantôme de slalom** : ton meilleur passage est rejoué en skieur translucide.
+- **Feux d'artifice** la nuit près des villages (par beau temps).
