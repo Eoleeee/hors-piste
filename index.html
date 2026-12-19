@@ -42,6 +42,9 @@ button:focus-visible{outline:3px solid var(--acc);outline-offset:3px}
 #toast{position:fixed;left:50%;top:18%;transform:translate(-50%,0);z-index:4;font-weight:800;font-size:clamp(28px,6vw,52px);color:#fff;text-shadow:0 2px 14px rgba(15,27,45,.55);opacity:0;transition:opacity .25s,transform .25s;pointer-events:none;text-align:center;line-height:1.05}
 #toast.on{opacity:1;transform:translate(-50%,-8px)}
 #toast span{display:block;font-size:.45em;color:#ffd2bf}
+#grabBtn{position:fixed;right:112px;bottom:30px;z-index:4;width:64px;height:64px;border-radius:50%;border:0;background:#2b4c7e;color:#fff;font-weight:800;font-size:14px;box-shadow:0 6px 20px rgba(0,0,0,.25);display:none}
+#zone{position:fixed;left:50%;top:64px;transform:translateX(-50%);z-index:4;font-weight:800;font-size:clamp(18px,3vw,26px);color:#fff;text-shadow:0 2px 12px rgba(15,27,45,.6);opacity:0;transition:opacity .6s;pointer-events:none;white-space:nowrap}
+#zone.on{opacity:1}
 #jump{position:fixed;right:18px;bottom:18px;z-index:4;width:84px;height:84px;border-radius:50%;border:0;background:var(--acc);color:#fff;font-weight:800;font-size:16px;box-shadow:0 6px 20px rgba(0,0,0,.25);display:none}
 </style>
 <div id="hud">
@@ -49,9 +52,12 @@ button:focus-visible{outline:3px solid var(--acc);outline-offset:3px}
   <div class="chip"><small>Vitesse</small><strong id="hSpeed">0</strong></div>
   <div class="chip"><small>Record</small><strong id="hTricks">0</strong></div>
   <div class="chip"><small>Neige</small><strong id="hSnow">Damée</strong></div>
+  <div class="chip"><small>Météo</small><strong id="hMeteo">Grand beau</strong></div>
 </div>
 <div id="toast"></div>
 <button id="jump" type="button" aria-label="Sauter">Saut</button>
+<button id="grabBtn" type="button" aria-label="Grab">Grab</button>
+<div id="zone" aria-live="polite"></div>
 
 <style>
 .screen{position:fixed;inset:0;z-index:6;display:flex;align-items:center;justify-content:center;padding:70px 16px 16px}
@@ -129,8 +135,11 @@ button:focus-visible{outline:3px solid var(--acc);outline-offset:3px}
       <div class="sub" id="subKeys">
         <dl class="keys">
           <dt>← → ou A D</dt><dd>Tourner, et tourner sur soi en l'air</dd>
-          <dt>↓ ou S</dt><dd>Freiner en chasse-neige</dd>
+          <dt>↑ ou W</dt><dd>Pousser sur les bâtons ; backflip en l'air</dd>
+          <dt>↓ ou S</dt><dd>Freiner en chasse-neige ; frontflip en l'air</dd>
           <dt>Espace</dt><dd>Sauter</dd>
+          <dt>Maj ou E</dt><dd>Grab en l'air</dd>
+          <dt>Clic droit</dt><dd>Maintenir et bouger pour regarder autour ; molette pour zoomer</dd>
           <dt>M</dt><dd>Plan des pistes et téléportation</dd>
           <dt>Échap</dt><dd>Pause</dd>
           <dt>Souris / doigt</dt><dd>Maintiens et glisse à gauche ou à droite pour diriger</dd>
@@ -147,6 +156,8 @@ button:focus-visible{outline:3px solid var(--acc);outline-offset:3px}
       <div class="sub" id="subSet" hidden>
         <div class="setrow"><span>Graphismes</span><div class="seg" id="quality"><button type="button" data-q="high">Beaux</button><button type="button" data-q="low">Rapides</button></div></div>
         <div class="setrow"><span>Ta veste</span><div class="sw" id="swatches"></div></div>
+        <div class="setrow"><span>Musique</span><div class="seg" id="musicSeg"><button type="button" data-v="1">Oui</button><button type="button" data-v="0">Non</button></div></div>
+        <div class="setrow"><span>Sons</span><div class="seg" id="sfxSeg"><button type="button" data-v="1">Oui</button><button type="button" data-v="0">Non</button></div></div>
       </div>
     </div>
     <div class="board">
@@ -284,13 +295,25 @@ const H = (x, z) => H0(x, z) + kick(x, z);
 const downhill = (x, z) => Math.atan2(-(H(x + 2, z) - H(x - 2, z)), -(H(x, z + 2) - H(x, z - 2)));
 // 0 damée, 1 poudreuse, 2 glace
 function snowAt(x, z) {
-  if (iceAt(x, z) > .5) return 2;
+  if (iceAt(x, z) > .5 || tundraIce(x, z) > .5) return 2;
   const n = vn(x * .013 + 300, z * .013 - 200) + (H0(x, z) > 150 ? .3 : 0);
   return n > .32 ? 1 : 0;
 }
+// Biomes : 0 sapins, 1 mélèzes dorés, 2 toundra glacée, 3 village
+const VILLAGE = { x: -1040, z: -70, r: 150 };
+const BIOMES = ['Forêt de sapins', 'Mélèzes dorés', 'Toundra glacée', 'Village des Neiges'];
+function biomeAt(x, z) {
+  if (Math.hypot(x - VILLAGE.x, z - VILLAGE.z) < VILLAGE.r + vn(x * .02, z * .02) * 25) return 3;
+  const n = vn(x * .0025 + 40, z * .0025 - 7) * 160;
+  if (x + n > 520) return 2;
+  if (z + n > 180 && x + n < 380) return 1;
+  return 0;
+}
+const tundraIce = (x, z) => biomeAt(x, z) === 2 ? sm((vn(x * .02 + 5, z * .02) - .25) / .15) : 0;
 function forestAt(x, z, y) {
   if (y < SEA + 3 || y > 300) return 0;
-  return clamp((vn(x * .018 + 77, z * .018) + .2) * 1.4, 0, 1) * (1 - sm((y - 200) / 90)) * (1 - sm(iceAt(x, z) * 4));
+  const b = biomeAt(x, z);
+  return clamp((vn(x * .018 + 77, z * .018) + .1) * 1.3, 0, 1) * (1 - sm((y - 200) / 90)) * (1 - sm(iceAt(x, z) * 4)) * [.42, .38, .07, .08][b];
 }
 const SNOW = [
   { name: 'Damée',     mu: .035, lin: 0,   grip: 7,   carry: .6,  sink: 0,   spray: .7,  w: .13, col: [.6, .7, .83] },
@@ -318,22 +341,25 @@ const scene = new THREE.Scene();
   g.fillStyle = gr; g.fillRect(0, 0, 2, 256);
   const t = new THREE.CanvasTexture(c); t.encoding = THREE.sRGBEncoding; scene.background = t;
 }
-const SUN_DIR = new THREE.Vector3(-75, 60, -20).normalize();
 const sky = new THREE.Mesh(new THREE.SphereGeometry(900, 32, 16), new THREE.ShaderMaterial({
   side: THREE.BackSide, depthWrite: false, fog: false,
-  uniforms: { sun: { value: SUN_DIR } },
+  uniforms: { sun: { value: new THREE.Vector3(0, 1, 0) }, top: { value: new THREE.Color() }, hor: { value: new THREE.Color() }, sunCol: { value: new THREE.Color() }, night: { value: 0 }, t: { value: 0 } },
   vertexShader: 'varying vec3 d;void main(){d=normalize(position);gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
-  fragmentShader: `uniform vec3 sun;varying vec3 d;
+  fragmentShader: `uniform vec3 sun,top,hor,sunCol;uniform float night,t;varying vec3 d;
+    float h1(vec3 p){return fract(sin(dot(p,vec3(12.9898,78.233,45.164)))*43758.5453);}
     void main(){float h=clamp(d.y,-.2,1.);
-      vec3 top=vec3(.16,.38,.72),hor=vec3(.82,.9,.97),low=vec3(.86,.92,.97);
-      vec3 c=mix(hor,top,pow(max(h,0.),.55));c=mix(c,low,smoothstep(0.,-.2,h));
-      float s=max(dot(d,sun),0.);c+=vec3(1.,.82,.6)*(pow(s,8.)*.35+pow(s,900.)*4.);
+      vec3 c=mix(hor,top,pow(max(h,0.),.6));c=mix(c,hor*.92,smoothstep(0.,-.2,h));
+      float s=max(dot(d,sun),0.);c+=sunCol*(pow(s,6.)*.35+pow(s,900.)*3.)*(1.-night*.6);
+      vec3 q=floor(d*190.);float st=step(.996,h1(q))*smoothstep(.02,.3,h)*night;c+=vec3(st*(.6+.4*sin(t*3.+h1(q)*40.)));
+      float a=sin(d.x*5.+t*.12+sin(d.z*3.5+t*.08)*2.2)*.5+.5,band=smoothstep(.12,.32,h)*smoothstep(.8,.42,h);
+      float cur=pow(a,3.)*band*(.55+.45*sin(d.x*38.+d.z*12.+t*.5));
+      c+=mix(vec3(.15,.95,.6),vec3(.75,.35,.95),smoothstep(.3,.62,h))*cur*night*.6;
       gl_FragColor=vec4(c,1.);}`,
 }));
-sky.renderOrder = -1; scene.add(sky);
+sky.renderOrder = -1; scene.add(sky); scene.background = null;
 scene.fog = new THREE.Fog(0xd8e8f5, 170, 560);
 const cam = new THREE.PerspectiveCamera(45, innerWidth / innerHeight, .5, 1400);
-scene.add(new THREE.HemisphereLight(0xbcdcff, 0x8d9ab0, .55));
+const hemi = new THREE.HemisphereLight(0xbcdcff, 0x8d9ab0, .55); scene.add(hemi);
 const sun = new THREE.DirectionalLight(0xffe2c0, 1.75);
 sun.castShadow = true;
 sun.shadow.mapSize.set(2048, 2048);
@@ -383,6 +409,7 @@ terrainMat.onBeforeCompile = sh => {
       }
       #include <tonemapping_fragment>`);
 };
+const C_WARM = lin(0xfff0dc), C_FROST = lin(0xd3e8f7), tmpB = new THREE.Color();
 const C_SNOW = [lin(0xeef3f9), lin(0xffffff), lin(0xa9cde9)], C_ROCK = lin(0x7f8896), C_KICK = lin(0xdbe8f7), C_SHORE = lin(0xbfdcf0);
 
 const geoTreeA = new THREE.ConeGeometry(2.3, 5, 7).translate(0, 3.1, 0);
@@ -393,6 +420,15 @@ const geoPole = new THREE.CylinderGeometry(.11, .11, 2.4, 6).translate(0, 1.2, 0
 const geoFlag = new THREE.BoxGeometry(.06, .55, .9).translate(0, 2.05, .45);
 const mTreeA = mat(0x163a2e, { flatShading: true }), mTreeB = mat(0x1f4d3b, { flatShading: true }), mCap = mat(0xeef4f8, { flatShading: true });
 const mRock = mat(0x6d737c, { flatShading: true, roughness: .95 }), mOrange = mat(0xff5a1f);
+const TREE_MATS = [[0, mTreeA, mTreeB], [1, mat(0xc0701c, { flatShading: true }), mat(0xe0a13a, { flatShading: true })], [2, mat(0x8fb0c4, { flatShading: true }), mat(0xb8d0df, { flatShading: true })]];
+const HOUSE_PARTS = [
+  [new THREE.BoxGeometry(7, 4.6, 6).translate(0, 2.3, 0), mat(0x8b5a3c, { roughness: .9 })],
+  [new THREE.ConeGeometry(5.6, 3.4, 4).rotateY(Math.PI / 4).scale(1.05, 1, .92).translate(0, 6.3, 0), mat(0xf4f7fb, { flatShading: true })],
+  [new THREE.BoxGeometry(.9, 2.4, .9).translate(2.2, 7.2, -1), mat(0x6f6a66, { roughness: .95 })],
+  [new THREE.BoxGeometry(1.3, 1.2, .2).translate(-1.7, 2.6, 3.02), null],
+  [new THREE.BoxGeometry(1.3, 1.2, .2).translate(1.7, 2.6, 3.02), null],
+  [new THREE.BoxGeometry(1.2, 2.2, .2).translate(0, 1.1, 3.02), mat(0x4a2e1f)],
+];
 
 function instanced(geo, m, list, fn) {
   const im = new THREE.InstancedMesh(geo, m, Math.max(list.length, 1));
@@ -403,8 +439,9 @@ function instanced(geo, m, list, fn) {
 }
 // couleur d'un point du terrain (partagée avec le plan des pistes)
 function groundColor(x, z, y, ny, out) {
-  const ice = iceAt(x, z);
+  const ice = Math.max(iceAt(x, z), tundraIce(x, z)), b = biomeAt(x, z);
   let base = kick(x, z) > .03 ? C_KICK : C_SNOW[snowAt(x, z)];
+  if (b === 1) base = tmpB.copy(base).lerp(C_WARM, .35); else if (b === 2) base = tmpB.copy(base).lerp(C_FROST, .4);
   if (y < SEA + 2.2 && ice < .3) base = C_SHORE;
   const rock = 1 - sm((ny - .62) / .14), v = 1 + vn(x * .35, z * .35) * .035;
   out.r = (base.r + (C_ROCK.r - base.r) * rock) * v; out.g = (base.g + (C_ROCK.g - base.g) * rock) * v; out.b = (base.b + (C_ROCK.b - base.b) * rock) * v;
@@ -416,7 +453,7 @@ function buildChunk(kx, kz) {
   let top = -1e9;
   for (let j = 0; j < C; j++) for (let i = 0; i < C; i++) { const y = H(x0 + (i - 1) * D, z0 + (j - 1) * D); P[j * C + i] = y; top = Math.max(top, y); }
   const grp = new THREE.Group(), obstacles = [];
-  if (top < SEA - 4) { scene.add(grp); return { grp, geo: null, obstacles }; } // pleine mer
+  if (top < SEA - 4) { scene.add(grp); return { grp, geo: null, obstacles, chimneys: [] }; } // pleine mer
   const n = (N + 1) * (N + 1), pos = new Float32Array(n * 3), nor = new Float32Array(n * 3), col = new Float32Array(n * 3), iceA = new Float32Array(n);
   for (let j = 0; j <= N; j++) for (let i = 0; i <= N; i++) {
     const q = j * (N + 1) + i, x = x0 + i * D, z = z0 + j * D, y = P[(j + 1) * C + i + 1];
@@ -444,7 +481,18 @@ function buildChunk(kx, kz) {
     const sx = (H(x + 1, z) - H(x - 1, z)) / 2, sz = (H(x, z + 1) - H(x, z - 1)) / 2;
     if (sx * sx + sz * sz > 1.1 || nearLift(x, z, 8) || nearKick(x, z)) continue;
     const s = .7 + hash(hi + 3, hz) * .75;
-    trees.push({ x, z, y, s, r: s * .95, h: s * 7, rot: hash(hi, hz + 9) * 6.3 });
+    trees.push({ x, z, y, s, r: s * .95, h: s * 7, rot: hash(hi, hz + 9) * 6.3, b: biomeAt(x, z) });
+  }
+  // chalets du village, fenêtres allumées et cheminées qui fument
+  const houses = [], chimneys = [];
+  for (let gz = 0; gz < L; gz += 26) for (let gx = 0; gx < L; gx += 26) {
+    const x = x0 + gx + (hash(x0 + gx, z0 + gz) - .5) * 8, z = z0 + gz + (hash(z0 + gz, x0 + gx) - .5) * 8;
+    if (biomeAt(x, z) !== 3 || hash(gx + x0 * 3, gz + z0 * 7) > .5) continue;
+    const y = H(x, z), sx = (H(x + 4, z) - H(x - 4, z)) / 8, sz = (H(x, z + 4) - H(x, z - 4)) / 8;
+    if (y < SEA + 2 || sx * sx + sz * sz > .05 || iceAt(x, z) > .1 || nearLift(x, z, 12)) continue;
+    const rot = Math.round(hash(x0 + gx, gz) * 4) * Math.PI / 2 + (hash(gz, x0) - .5) * .4, s = .9 + hash(gx, gz + z0) * .35;
+    houses.push({ x, z, y, rot, s, r: 5.2 * s, h: 9 * s });
+    chimneys.push({ x: x + (Math.cos(rot) * 2.2 + Math.sin(rot) * -1) * s, y: y + 8.4 * s, z: z + (-Math.sin(rot) * 2.2 + Math.cos(rot) * -1) * s });
   }
   for (let i = 0; i < 40; i++) {
     const x = x0 + hash(kx * 31 + i, kz * 17 + 4242) * L, z = z0 + hash(kx * 31 + i, kz * 17 + 77) * L, y = H(x, z);
@@ -458,14 +506,21 @@ function buildChunk(kx, kz) {
     for (const s of [-4.2, 4.2]) { const x = K.x + K.dz * s, z = K.z - K.dx * s; poles.push({ x, z, y: H(x, z), rot: Math.atan2(K.dx, K.dz) + Math.PI / 2 }); }
   }
   const place = (o, t) => { o.position.set(t.x, t.y - .3, t.z); o.rotation.set(0, t.rot, 0); o.scale.setScalar(t.s); };
-  if (trees.length) grp.add(instanced(geoTreeA, mTreeA, trees, place), instanced(geoTreeB, mTreeB, trees, place), instanced(geoTreeC, mCap, trees, place));
+  for (const [b, mA, mB] of TREE_MATS) {
+    const list = trees.filter(t => t.b === b || (b === 0 && t.b === 3));
+    if (list.length) grp.add(instanced(geoTreeA, mA, list, place), instanced(geoTreeB, mB, list, place), instanced(geoTreeC, mCap, list, place));
+  }
+  if (houses.length) {
+    const hp = (o, t) => { o.position.set(t.x, t.y - .2, t.z); o.rotation.set(0, t.rot, 0); o.scale.setScalar(t.s); };
+    for (const [g, m] of HOUSE_PARTS) grp.add(instanced(g, m || mWin, houses, hp));
+  }
   if (rocks.length) grp.add(instanced(geoRock, mRock, rocks, (o, t) => { o.position.set(t.x, t.y + .2 * t.s, t.z); o.rotation.set(t.rot, t.rot * 2, 0); o.scale.set(t.s * 1.3, t.s, t.s * 1.1); }));
   if (poles.length) {
     const pp = (o, t) => { o.position.set(t.x, t.y - .1, t.z); o.rotation.set(0, t.rot, 0); o.scale.setScalar(1); };
     grp.add(instanced(geoPole, mOrange, poles, pp), instanced(geoFlag, mOrange, poles, pp));
   }
   scene.add(grp);
-  return { grp, geo, obstacles: trees.concat(rocks) };
+  return { grp, geo, obstacles: trees.concat(rocks, houses), chimneys };
 }
 const chunks = new Map();
 function updateChunks(x, z, all) {
@@ -493,9 +548,9 @@ function hitObstacle(x, z, y) {
 // ---------- Mer : vagues, reflets, icebergs ----------
 const water = new THREE.Mesh(new THREE.PlaneGeometry(4000, 4000, 1, 1).rotateX(-Math.PI / 2), new THREE.ShaderMaterial({
   toneMapped: false,
-  uniforms: { t: { value: 0 }, fogC: { value: new THREE.Color(0xd8e8f5) }, fn: { value: 170 }, ff: { value: 560 }, sunD: { value: new THREE.Vector3(-.7, .55, -.2).normalize() } },
+  uniforms: { night: { value: 0 }, t: { value: 0 }, fogC: { value: new THREE.Color(0xd8e8f5) }, fn: { value: 170 }, ff: { value: 560 }, sunD: { value: new THREE.Vector3(-.7, .55, -.2).normalize() } },
   vertexShader: 'varying vec3 vW;void main(){vW=(modelMatrix*vec4(position,1.)).xyz;gl_Position=projectionMatrix*viewMatrix*vec4(vW,1.);}',
-  fragmentShader: `uniform float t,fn,ff;uniform vec3 fogC,sunD;varying vec3 vW;
+  fragmentShader: `uniform float t,fn,ff,night;uniform vec3 fogC,sunD;varying vec3 vW;
     void main(){vec2 p=vW.xz;
       float a=sin(p.x*.08+t*1.1+sin(p.y*.05)*2.),b=sin(p.y*.11-t*.9+sin(p.x*.07)*1.5),c=sin((p.x+p.y)*.23+t*1.7),e=sin((p.x-p.y)*.37-t*2.3);
       vec3 n=normalize(vec3(a*.1+c*.05+e*.03,1.,b*.1+c*.05-e*.03));
@@ -503,6 +558,7 @@ const water = new THREE.Mesh(new THREE.PlaneGeometry(4000, 4000, 1, 1).rotateX(-
       vec3 col=mix(vec3(.05,.2,.45),vec3(.55,.76,.95),.12+.7*fr);
       vec3 R=reflect(-V,n);col+=vec3(1.,.92,.78)*pow(max(dot(R,sunD),0.),140.)*1.6;
       col+=vec3(.9,.95,1.)*smoothstep(.93,1.,c*e)*.15;
+      col*=1.-night*.55;
       col=mix(col,fogC,smoothstep(fn,ff,length(cameraPosition-vW)));
       gl_FragColor=vec4(col,1.);}`,
 }));
@@ -514,6 +570,128 @@ for (let x = -1700; x <= 1700; x += 40) for (let z = -1250; z <= 1250; z += 40) 
 }
 const bergMesh = instanced(new THREE.DodecahedronGeometry(1, 0), mat(0xe8f4ff, { flatShading: true, roughness: .3 }), bergs, (o, t) => { o.position.set(t.x, SEA + t.s * .15, t.z); o.rotation.set(t.rot * .2, t.rot, 0); o.scale.set(t.s * 1.4, t.s * .9, t.s * 1.1); });
 bergMesh.castShadow = false; scene.add(bergMesh);
+
+// ---------- Ambiance : cycle jour / nuit et météo, les mêmes pour tous les joueurs ----------
+const CYCLE = 12 * 60000, WCYCLE = 150000;
+const P = (sunCol, sunI, el, sky, gnd, hemiI, fog, top, hor, expo, night, win) => ({ sunCol: new THREE.Color(sunCol), sunI, el, sky: new THREE.Color(sky), gnd: new THREE.Color(gnd), hemiI, fog: new THREE.Color(fog), top: new THREE.Color(top), hor: new THREE.Color(hor), expo, night, win });
+const PRE = {
+  DAWN: P(0xffc4c8, 1.1, .25, 0xf0d3e6, 0x8f8fb0, .5, 0xf1dbe6, 0x6a7fc4, 0xf8d2d6, 1, .2, .5),
+  DAY: P(0xffe6c8, 1.6, .9, 0xbcdcff, 0x8d9ab0, .55, 0xd8e8f5, 0x2f63b8, 0xdcebf8, .95, 0, 0),
+  GOLD: P(0xffa860, 1.55, .2, 0xf3c6b0, 0x8a7ea0, .55, 0xf2cdb8, 0x4f62ad, 0xffc49a, 1, .1, .7),
+  NIGHT: P(0xa8bcff, .5, .75, 0x3a4f8a, 0x1c2440, .5, 0x1f2c4f, 0x060f27, 0x22396b, 1.2, 1, 1),
+};
+const KF = [[0, 'DAWN'], [.08, 'DAY'], [.4, 'DAY'], [.53, 'GOLD'], [.62, 'GOLD'], [.7, 'NIGHT'], [.92, 'NIGHT'], [1, 'DAWN']];
+const E = P(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+function envAt(ph) {
+  let i = 0; while (KF[i + 1][0] < ph) i++;
+  const a = PRE[KF[i][1]], b = PRE[KF[i + 1][1]], f = sm((ph - KF[i][0]) / (KF[i + 1][0] - KF[i][0]));
+  for (const k in E) E[k] = E[k] instanceof THREE.Color ? E[k].copy(a[k]).lerp(b[k], f) : a[k] + (b[k] - a[k]) * f;
+}
+const weatherAt = now => { const r = hash(Math.floor(now / WCYCLE), 4242); return r < .45 ? 0 : r < .8 ? .5 : 1; };
+let weather = weatherAt(Date.now()), envPhase = 0;
+const sunDir = new THREE.Vector3(), STORM = new THREE.Color(0xc9d3de), STORM_N = new THREE.Color(0x2a3550), tmpF = new THREE.Color();
+const mWin = new THREE.MeshBasicMaterial({ color: 0xffc66b });
+const WIN_DAY = new THREE.Color(0x7d93ab), WIN_NIGHT = new THREE.Color(0xffc66b);
+function applyEnv(dt) {
+  const now = Date.now();
+  envPhase = (now % CYCLE) / CYCLE; envAt(envPhase);
+  weather += (weatherAt(now) - weather) * (1 - Math.exp(-dt / 10));
+  const az = -2.4 + envPhase * 1.6;
+  sunDir.set(Math.cos(az) * Math.cos(E.el), Math.sin(E.el), Math.sin(az) * Math.cos(E.el));
+  sun.color.copy(E.sunCol); sun.intensity = E.sunI * (1 - .6 * weather);
+  hemi.color.copy(E.sky); hemi.groundColor.copy(E.gnd); hemi.intensity = E.hemiI;
+  tmpF.copy(STORM).lerp(STORM_N, E.night);
+  scene.fog.color.copy(E.fog).lerp(tmpF, weather * .75);
+  scene.fog.near = 170 - 125 * weather; scene.fog.far = 560 - 370 * weather;
+  const u = sky.material.uniforms;
+  u.top.value.copy(E.top).lerp(scene.fog.color, weather * .7); u.hor.value.copy(E.hor).lerp(scene.fog.color, weather * .8);
+  u.sunCol.value.copy(E.sunCol); u.sun.value.copy(sunDir); u.night.value = E.night * (1 - weather * .8); u.t.value = now / 1000 % 10000;
+  const w = water.material.uniforms;
+  w.fogC.value.copy(scene.fog.color); w.fn.value = scene.fog.near; w.ff.value = scene.fog.far; w.sunD.value.copy(sunDir); w.night.value = E.night;
+  R.toneMappingExposure = E.expo;
+  mWin.color.copy(WIN_DAY).lerp(WIN_NIGHT, Math.max(E.win, weather * .6));
+}
+const weatherName = () => weather < .25 ? 'Grand beau' : weather < .75 ? 'Neige' : 'Tempête';
+const clockText = () => { const h = (envPhase * 24 + 6) % 24; return String(Math.floor(h)).padStart(2, '0') + 'h' + String(Math.floor(h % 1 * 6) * 10).padStart(2, '0'); };
+
+// ---------- Sons : tout est synthétisé (vent, glisse, réceptions, figures, musique douce) ----------
+const AU = { ctx: null, music: true, sfx: true };
+try { AU.music = localStorage.getItem('hp-music') !== '0'; AU.sfx = localStorage.getItem('hp-sfx') !== '0'; } catch (e) {}
+const midi = m => 440 * Math.pow(2, (m - 69) / 12);
+function audioInit() {
+  if (AU.ctx) { AU.ctx.resume?.(); return; }
+  const AC = window.AudioContext || window.webkitAudioContext; if (!AC) return;
+  const C = AU.ctx = new AC(), master = C.createGain(); master.gain.value = .9; master.connect(C.destination);
+  const len = C.sampleRate * 2, nb = C.createBuffer(1, len, C.sampleRate), d = nb.getChannelData(0);
+  for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
+  AU.noiseBuf = nb;
+  const loop = (type, freq, q) => { const s = C.createBufferSource(); s.buffer = nb; s.loop = true; const f = C.createBiquadFilter(); f.type = type; f.frequency.value = freq; f.Q.value = q; const g = C.createGain(); g.gain.value = 0; s.connect(f).connect(g); s.start(); return { f, g }; };
+  // réverbération maison
+  const ir = C.createBuffer(2, C.sampleRate * 2.8, C.sampleRate);
+  for (let c = 0; c < 2; c++) { const b = ir.getChannelData(c); for (let i = 0; i < b.length; i++) b[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / b.length, 2.6); }
+  const conv = C.createConvolver(); conv.buffer = ir; const rv = C.createGain(); rv.gain.value = .45; conv.connect(rv).connect(master);
+  AU.sfxBus = C.createGain(); AU.sfxBus.gain.value = AU.sfx ? 1 : 0; AU.sfxBus.connect(master);
+  AU.musBus = C.createGain(); AU.musBus.gain.value = AU.music ? .2 : 0; AU.musBus.connect(master); AU.musBus.connect(conv);
+  AU.chimeBus = C.createGain(); AU.chimeBus.gain.value = AU.sfx ? .5 : 0; AU.chimeBus.connect(master); AU.chimeBus.connect(conv);
+  AU.wind = loop('bandpass', 500, .6); AU.wind.g.connect(AU.sfxBus);
+  AU.ski = loop('bandpass', 2200, .8); AU.ski.g.connect(AU.sfxBus);
+  // musique : accords doux et clochettes pentatoniques
+  const CH = [[48, 55, 59, 64], [45, 52, 55, 60], [41, 48, 52, 57], [43, 50, 55, 62]];
+  let ci = 0;
+  const lp = C.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 1400; lp.connect(AU.musBus);
+  const chord = () => {
+    const t0 = C.currentTime + .05;
+    for (const m of CH[ci++ % CH.length]) for (const [type, det, v] of [['triangle', -4, .05], ['sine', 3, .06]]) {
+      const o = C.createOscillator(), g = C.createGain(); o.type = type; o.frequency.value = midi(m); o.detune.value = det;
+      g.gain.setValueAtTime(0, t0); g.gain.linearRampToValueAtTime(v, t0 + 2); g.gain.linearRampToValueAtTime(v * .7, t0 + 5.5); g.gain.linearRampToValueAtTime(0, t0 + 8.5);
+      o.connect(g).connect(lp); o.start(t0); o.stop(t0 + 9);
+    }
+    for (let k = 0; k < 4; k++) if (Math.random() < .55) bell(midi([72, 74, 76, 79, 81, 84][Math.floor(Math.random() * 6)]), t0 + 1 + k * 1.5 + Math.random() * .3, .05, AU.musBus);
+  };
+  chord(); setInterval(chord, 6000);
+}
+function bell(f, t, v, bus) {
+  const C = AU.ctx, o = C.createOscillator(), o2 = C.createOscillator(), g = C.createGain();
+  o.type = 'sine'; o.frequency.value = f; o2.type = 'sine'; o2.frequency.value = f * 2.01;
+  g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(v, t + .01); g.gain.exponentialRampToValueAtTime(.0001, t + 1.6);
+  o.connect(g); o2.connect(g); g.connect(bus); o.start(t); o2.start(t); o.stop(t + 1.7); o2.stop(t + 1.7);
+}
+function burst(type, freq, dur, v, sweepTo) {
+  const C = AU.ctx; if (!C) return;
+  const s = C.createBufferSource(); s.buffer = AU.noiseBuf; const f = C.createBiquadFilter(); f.type = type; f.frequency.value = freq;
+  const t = C.currentTime, g = C.createGain();
+  if (sweepTo) f.frequency.exponentialRampToValueAtTime(sweepTo, t + dur);
+  g.gain.setValueAtTime(v, t); g.gain.exponentialRampToValueAtTime(.0001, t + dur);
+  s.connect(f).connect(g).connect(AU.sfxBus); s.start(t, Math.random()); s.stop(t + dur + .05);
+}
+function thud(f0, dur, v) {
+  const C = AU.ctx; if (!C) return;
+  const o = C.createOscillator(), g = C.createGain(), t = C.currentTime;
+  o.frequency.setValueAtTime(f0, t); o.frequency.exponentialRampToValueAtTime(40, t + dur);
+  g.gain.setValueAtTime(v, t); g.gain.exponentialRampToValueAtTime(.0001, t + dur);
+  o.connect(g).connect(AU.sfxBus); o.start(t); o.stop(t + dur + .05);
+}
+const sfx = {
+  jump: () => burst('bandpass', 700, .25, .25, 2200),
+  land: s => { burst('lowpass', 420, .22, .25 + s * .4); thud(120, .25, .3 + s * .3); },
+  crash: () => { burst('lowpass', 700, .6, .7); thud(90, .4, .6); },
+  splash: () => { burst('highpass', 900, .9, .6, 300); thud(80, .3, .3); },
+  clank: () => { const C = AU.ctx; if (!C) return; const o = C.createOscillator(), g = C.createGain(), t = C.currentTime; o.type = 'square'; o.frequency.value = 260; g.gain.setValueAtTime(.06, t); g.gain.exponentialRampToValueAtTime(.0001, t + .12); o.connect(g).connect(AU.sfxBus); o.start(t); o.stop(t + .15); },
+  trick: n => { const C = AU.ctx; if (!C) return; const sc = [76, 79, 81, 84, 88, 91]; for (let i = 0; i < Math.min(2 + n, 6); i++) bell(midi(sc[i]), C.currentTime + i * .09, .12, AU.chimeBus); },
+  click: () => { const C = AU.ctx; if (C) bell(midi(84), C.currentTime, .05, AU.chimeBus); },
+};
+function audioUpdate(dt) {
+  if (!AU.ctx) return;
+  const t = AU.ctx.currentTime, sp = Math.hypot(S.vx, S.vz), playing = state === 'play' || state === 'crash';
+  AU.wind.g.gain.setTargetAtTime(.03 + weather * .14 + (playing ? Math.min(sp * .004, .12) : 0), t, .3);
+  AU.wind.f.frequency.setTargetAtTime(380 + weather * 250 + sp * 12, t, .3);
+  let ski = 0, f = 2200, q = .8;
+  if (playing && !S.air && state === 'play') {
+    ski = S.ride ? .04 : Math.min(sp * .006 + S.carve * .004, .22);
+    if (S.snow === 1) { f = 900; q = .5; } else if (S.snow === 2) { f = 4200; q = 2.5; }
+  }
+  AU.ski.g.gain.setTargetAtTime(ski, t, .08); AU.ski.f.frequency.setTargetAtTime(f, t, .1); AU.ski.f.Q.setTargetAtTime(q, t, .1);
+}
 
 // ---------- Skieur ----------
 function makeSkier(color) {
@@ -575,7 +753,8 @@ function makeSkier(color) {
 }
 // p : crouch 0..1, lean (rad), plow 0..1 (chasse-neige), air, ride
 function poseSkier(k, p, dt) {
-  const a = .42, b = .4, foot = .24, hipY = foot + (a + b) * .98 - p.crouch * .38, d = hipY - foot;
+  const g = p.grab || 0, cr = p.crouch + (1 - p.crouch) * g * .9;
+  const a = .42, b = .4, foot = .24, hipY = foot + (a + b) * .98 - cr * .38, d = hipY - foot;
   const ta = Math.acos(clamp((a * a + d * d - b * b) / (2 * a * d), -1, 1)), sa = Math.acos(clamp((b * b + d * d - a * a) / (2 * b * d), -1, 1));
   k.legs.forEach((L, i) => {
     const sd = i ? 1 : -1;
@@ -588,13 +767,14 @@ function poseSkier(k, p, dt) {
     s.position.x = sd * (.12 + p.plow * .22);
     s.rotation.set(0, -sd * p.plow * .24, -p.lean * .4);
   });
-  const tilt = (p.ride ? -.2 : .15) + p.crouch * .55;
+  const tilt = (p.ride ? -.2 : .15) + cr * .55;
   k.torso.position.y = hipY; k.torso.rotation.x = tilt;
   k.head.rotation.x = -tilt * .7;
   k.arms.forEach((A, i) => {
     const sd = i ? 1 : -1, pl = k.plant[i] = Math.max(0, k.plant[i] - dt * 2.5);
     let sh = -(.5 + p.crouch * .3) - pl * .45, el = -.7;
     if (p.ride && i === 0) { sh = -2.7; el = -.2; }
+    if (i === 0 && g > 0) { sh += (.35 - sh) * g; el += (-.1 - el) * g; } // la main attrape le ski
     A.sh.rotation.set(sh, 0, sd * (p.air ? .7 : .18));
     A.el.rotation.x = el;
     // le bâton garde un angle fixe dans le monde : pointe vers l'arrière, en avant quand on plante
@@ -656,20 +836,21 @@ myHang.visible = myT.visible = false; scene.add(myHang, myT);
 
 // Points de téléportation
 const TPS = LIFTS.filter(l => l.name !== 'Pic Nord').map(l => ({ name: l.name, x: l.t.x - l.dx * 45 + l.dz * 8, z: l.t.z - l.dz * 45 - l.dx * 8 }))
-  .concat(LAKES.slice(0, 2).map((l, i) => ({ name: i ? 'Lac des Brumes' : 'Lac Gelé', x: l.x, z: l.z })));
+  .concat(LAKES.slice(0, 2).map((l, i) => ({ name: i ? 'Lac des Brumes' : 'Lac Gelé', x: l.x, z: l.z })))
+  .concat([{ name: 'Village', x: VILLAGE.x + 20, z: VILLAGE.z + 40 }]);
 
 const S = {};
 function resetRun() {
   const { x, z } = TPS[0];
-  Object.assign(S, { x, z, y: H(x, z), vx: 0, vy: 0, vz: 0, h: downhill(x, z), turn: 0, air: false, spin: 0, airT: 0, tricks: 0, dist: 0, crashT: 0, brk: false, last: { x, z }, snow: 0, ride: null, rs: 0, cdx: 0, cdz: 1 });
+  Object.assign(S, { x, z, y: H(x, z), vx: 0, vy: 0, vz: 0, h: downhill(x, z), turn: 0, air: false, spin: 0, airT: 0, tricks: 0, dist: 0, crashT: 0, brk: false, last: { x, z }, snow: 0, ride: null, rs: 0, cdx: 0, cdz: 1, carve: 0, pitch: 0, flip: 0, grabT: 0 });
   trails.forEach(t => { t.pts.length = 0; t.dirty = true; });
   me.g.rotation.set(0, 0, 0);
 }
 function startRun() { S.dist = 0; S.tricks = 0; }
 
 // ---------- Commandes ----------
-const keys = { l: false, r: false, b: false, jump: false };
-const KEYMAP = { ArrowLeft: 'l', KeyA: 'l', KeyQ: 'l', ArrowRight: 'r', KeyD: 'r', ArrowDown: 'b', KeyS: 'b' };
+const keys = { l: false, r: false, b: false, u: false, g: false, jump: false };
+const KEYMAP = { ArrowLeft: 'l', KeyA: 'l', KeyQ: 'l', ArrowRight: 'r', KeyD: 'r', ArrowDown: 'b', KeyS: 'b', ArrowUp: 'u', KeyW: 'u', KeyZ: 'u', ShiftLeft: 'g', ShiftRight: 'g', KeyE: 'g' };
 addEventListener('keydown', e => {
   if (KEYMAP[e.code]) { keys[KEYMAP[e.code]] = true; e.preventDefault(); }
   if (e.code === 'Space') { if (state === 'play') keys.jump = true; e.preventDefault(); }
@@ -680,10 +861,23 @@ addEventListener('keyup', e => { if (KEYMAP[e.code]) keys[KEYMAP[e.code]] = fals
 let ptrN = 0, held = 0;
 const cv = R.domElement;
 const ptr = e => { ptrN = clamp((e.clientX - innerWidth / 2) / (innerWidth * .3), -1, 1); };
-cv.addEventListener('pointerdown', e => { held++; if (held > 1 && state === 'play') keys.jump = true; ptr(e); });
-cv.addEventListener('pointermove', e => { if (held) ptr(e); });
-for (const ev of ['pointerup', 'pointercancel', 'pointerleave']) cv.addEventListener(ev, () => { held = Math.max(0, held - 1); });
-if (matchMedia('(pointer:coarse)').matches) $('jump').style.display = 'block';
+// clic droit : regarder autour ; molette : zoom
+let lookYaw = 0, lookPitch = 0, zoom = 1, looking = false, lookIdle = 0, lx = 0, ly = 0;
+cv.addEventListener('contextmenu', e => e.preventDefault());
+cv.addEventListener('pointerdown', e => {
+  if (e.button === 2 || e.button === 1) { looking = true; lx = e.clientX; ly = e.clientY; try { cv.setPointerCapture(e.pointerId); } catch (_) {} return; }
+  held++; if (held > 1 && state === 'play') keys.jump = true; ptr(e);
+});
+cv.addEventListener('pointermove', e => {
+  if (looking) { lookYaw -= (e.clientX - lx) * .006; lookPitch = clamp(lookPitch + (e.clientY - ly) * .004, -.55, .9); lx = e.clientX; ly = e.clientY; lookIdle = 0; return; }
+  if (held) ptr(e);
+});
+for (const ev of ['pointerup', 'pointercancel', 'pointerleave']) cv.addEventListener(ev, e => { if (looking && (ev !== 'pointerup' || e.button === 2 || e.button === 1)) { looking = false; return; } held = Math.max(0, held - 1); });
+cv.addEventListener('wheel', e => { zoom = clamp(zoom * (1 + e.deltaY * .001), .5, 2.2); e.preventDefault(); }, { passive: false });
+const grabB = $('grabBtn');
+grabB.addEventListener('pointerdown', e => { e.stopPropagation(); keys.g = true; });
+for (const ev of ['pointerup', 'pointercancel', 'pointerleave']) grabB.addEventListener(ev, () => { keys.g = false; });
+if (matchMedia('(pointer:coarse)').matches) $('jump').style.display = $('grabBtn').style.display = 'block';
 $('jump').addEventListener('pointerdown', e => { e.stopPropagation(); if (state === 'play') keys.jump = true; });
 
 // ---------- Traces de skis ----------
@@ -751,6 +945,7 @@ function emit(n, x, y, z, vx, vy, vz, spread) {
   }
 }
 const reduce = matchMedia('(prefers-reduced-motion:reduce)').matches;
+const smoke = makePts(300, 0xe9edf2), sml = new Float32Array(300); let smi = 0, smokeT = 0;
 const flakes = makePts(reduce ? 1 : 1400, 0xffffff);
 for (let i = 0; i < flakes.N; i++) { flakes.P[i * 3] = (Math.random() - .5) * 140; flakes.P[i * 3 + 1] = Math.random() * 70; flakes.P[i * 3 + 2] = (Math.random() - .5) * 140; flakes.A[i] = .5 + Math.random() * .4; flakes.Z[i] = .12 + Math.random() * .16; }
 flakes.g.attributes.a.needsUpdate = flakes.g.attributes.sz.needsUpdate = true;
@@ -767,14 +962,30 @@ function updateParticles(dt, fx, fy, fz) {
   const t = performance.now() / 1000;
   for (let i = 0; i < flakes.N; i++) {
     const o = i * 3;
-    flakes.P[o + 1] -= (1.3 + (i % 7) * .12) * dt;
-    flakes.P[o] += Math.sin(t * .7 + i) * .4 * dt;
+    flakes.P[o + 1] -= (1.3 + weather * 2.6 + (i % 7) * .12) * dt;
+    flakes.P[o] += (Math.sin(t * .7 + i) * .4 + weather * 9) * dt; flakes.P[o + 2] += weather * 3 * dt;
     // les flocons restent dans une boîte autour de la caméra
     flakes.P[o] = fx + ((flakes.P[o] - fx + 70) % 140 + 140) % 140 - 70;
     flakes.P[o + 2] = fz + ((flakes.P[o + 2] - fz + 70) % 140 + 140) % 140 - 70;
     flakes.P[o + 1] = fy + ((flakes.P[o + 1] - fy + 10) % 70 + 70) % 70 - 10;
   }
   flakes.g.attributes.position.needsUpdate = true;
+  flakes.g.setDrawRange(0, Math.round(flakes.N * (.15 + .85 * weather)));
+  // fumée des cheminées proches
+  smokeT -= dt;
+  if (smokeT < 0) {
+    smokeT = .18;
+    for (const c of chunks.values()) for (const m of c.chimneys || []) if (Math.hypot(m.x - S.x, m.z - S.z) < 180) {
+      const j = smi = (smi + 1) % smoke.N; smoke.P[j * 3] = m.x; smoke.P[j * 3 + 1] = m.y; smoke.P[j * 3 + 2] = m.z; sml[j] = 6;
+    }
+  }
+  for (let j = 0; j < smoke.N; j++) {
+    if (sml[j] <= 0) { smoke.A[j] = 0; continue; }
+    sml[j] -= dt; const age = 6 - sml[j];
+    smoke.P[j * 3 + 1] += 1.3 * dt; smoke.P[j * 3] += (.6 + weather * 4) * dt + Math.sin(age * 1.7 + j) * .3 * dt;
+    smoke.Z[j] = 1 + age * .9; smoke.A[j] = Math.min(age * 1.5, 1) * clamp(sml[j] / 6, 0, 1) * .45;
+  }
+  ['position', 'a', 'sz'].forEach(a => smoke.g.attributes[a].needsUpdate = true);
 }
 
 // ---------- Physique ----------
@@ -801,6 +1012,8 @@ function step(dt) {
     let vl = S.vx * dx + S.vz * dz, vt = S.vx * dz - S.vz * dx;
     const grip = P.grip * (keys.b ? .55 : 1), nvt = vt * Math.exp(-grip * dt), lost = Math.abs(vt) - Math.abs(nvt);
     vl += Math.sign(vl || 1) * lost * P.carry;
+    if (keys.u && Math.abs(vl) < 9) vl += 3.2 * dt; // pousser sur les bâtons
+    S.carve = lost / dt;
     let sp = Math.hypot(vl, nvt);
     const dec = (P.mu + (keys.b ? .38 : 0)) * G + P.lin * sp + DRAG * sp * sp;
     const f = sp > 1e-4 ? Math.max(0, sp - dec * dt) / sp : 0;
@@ -810,9 +1023,11 @@ function step(dt) {
     // gerbe de neige : virage serré, frein ou poudreuse
     const amt = (lost / dt * .35 + (keys.b ? sp * .5 : 0) + (S.snow === 1 ? sp * .25 : 0)) * P.spray * dt;
     if (Math.random() < amt) emit(Math.ceil(amt * 3), S.x - dx * .6, S.y + .1, S.z - dz * .6, S.vx * .25 + dz * Math.sign(vt) * 2, 1.5 + sp * .08, S.vz * .25 - dx * Math.sign(vt) * 2, 2.2);
-    if (keys.jump) { S.vy += 5.4; S.air = true; S.spin = 0; S.airT = 0; }
+    if (keys.jump) { S.vy += 5.4; takeoff(); sfx.jump(); }
   } else {
     S.airT += dt; S.spin += Math.abs(dh);
+    const fl = ((keys.b ? 1 : 0) - (keys.u ? 1 : 0)) * 5.2 * dt; S.pitch += fl; S.flip += fl;
+    if (keys.g) S.grabT += dt;
     const sp = Math.hypot(S.vx, S.vz), d = Math.max(0, 1 - DRAG * .6 * sp * dt);
     S.vx *= d; S.vz *= d;
   }
@@ -822,7 +1037,7 @@ function step(dt) {
   if (!S.air) {
     const yb = S.y + S.vy * dt - .5 * G * dt * dt;
     const sp = Math.hypot(S.vx, S.vz);
-    if (yb > yt + .1 && sp > 6) { S.air = true; S.spin = 0; S.airT = 0; S.y = yb; S.vy -= G * dt; }
+    if (yb > yt + .1 && sp > 6) { takeoff(); S.y = yb; S.vy -= G * dt; }
     else { S.vy = (yt - S.y) / dt; S.y = yt; }
   } else {
     S.vy -= G * dt; S.y += S.vy * dt;
@@ -835,15 +1050,17 @@ function step(dt) {
   if (!S.air && Math.hypot(S.x - S.last.x, S.z - S.last.z) > .4) { pushTrail(S.brk); S.brk = false; S.last = { x: S.x, z: S.z }; }
   if (hitObstacle(S.x, S.z, S.y)) return crash('Sapin !');
   if (!S.air) for (const l of LIFTS) if (Math.hypot(S.x - l.b.x, S.z - l.b.z) < 4.5) return board(l);
-  if (S.y < SEA + .3) return crash('Plouf !');
+  if (S.y < SEA + .3) { sfx.splash(); return crash('Plouf !'); }
 }
 function board(l) {
   endRun('Fin de descente');
+  sfx.clank();
   S.ride = l; S.rs = 0; S.vx = S.vz = S.vy = 0; S.air = false;
   toast(l.name, 'Téléski');
 }
 function rideStep(dt) {
   const l = S.ride;
+  if (Math.floor((S.rs + LIFT_V * dt) / l.step) > Math.floor(S.rs / l.step)) sfx.clank();
   S.rs += LIFT_V * dt;
   liftPose(l, S.rs, pose);
   S.x = pose.x; S.z = pose.z; S.y = pose.gy - 1.15; S.h = Math.atan2(l.dx, l.dz); S.turn = 0;
@@ -854,6 +1071,7 @@ function rideStep(dt) {
     keys.jump = false; S.ride = null; S.brk = true; startRun();
   }
 }
+function takeoff() { S.air = true; S.spin = 0; S.airT = 0; S.pitch = 0; S.flip = 0; S.grabT = 0; }
 function land(x, z, yt) {
   S.y = yt; S.air = false; S.brk = true; pp.crouch = Math.max(pp.crouch, .85);
   // on retire la composante de vitesse qui rentre dans la pente
@@ -865,17 +1083,24 @@ function land(x, z, yt) {
   emit(Math.min(40, 8 + Math.abs(vn) * 3), x, yt, z, S.vx * .3, 2 + Math.abs(vn) * .2, S.vz * .3, 4);
   if (vn < -17) return crash('Réception trop dure');
   if (sp > 3 && diff > 1.15) return crash('Réception de travers');
+  if (Math.abs(wrap(S.pitch)) > .75) return crash('Rotation ratée');
+  S.pitch = 0;
+  sfx.land(clamp(-vn / 15, 0, 1));
   if (diff < .9) S.h = wrap(S.h + wrap(Math.atan2(S.vx, S.vz) - S.h) * .6);
-  const turns = Math.floor((S.spin + .7) / (Math.PI * 2));
-  let pts = 0, label = '';
-  if (turns > 0) { pts += turns * 250; label = (turns * 360) + '°'; }
-  if (S.airT > 1.15) { pts += Math.round(S.airT * 60); if (!label) label = 'Envolée'; }
-  if (pts) { S.tricks += pts; toast(label, '+' + pts); }
+  const turns = Math.floor((S.spin + .7) / (Math.PI * 2)), flips = Math.floor((Math.abs(S.flip) + .75) / (Math.PI * 2));
+  let pts = 0; const parts = [];
+  if (flips) { pts += flips * 400; parts.push((S.flip < 0 ? 'Backflip' : 'Frontflip') + (flips > 1 ? ' x' + flips : '')); }
+  if (turns) { pts += turns * 250; parts.push(turns * 360 + '°'); }
+  if (S.grabT > .25) { pts += 100 + Math.round(S.grabT * 150); parts.push('Grab'); }
+  if (S.airT > 1.15) { pts += Math.round(S.airT * 60); if (!parts.length) parts.push('Envolée'); }
+  if (parts.length > 1) pts = Math.round(pts * (1 + .5 * (parts.length - 1))); // combo
+  if (pts) { S.tricks += pts; toast(parts.join(' + '), '+' + pts + (parts.length > 1 ? '  combo x' + (1 + .5 * (parts.length - 1)) : '')); sfx.trick(parts.length); }
 }
 function crash(msg) {
   if (state !== 'play') return;
   const sp = Math.hypot(S.vx, S.vz); if (sp > .1) { S.cdx = S.vx / sp; S.cdz = S.vz / sp; }
-  state = 'crash'; S.crashT = 0; S.air = false;
+  state = 'crash'; S.crashT = 0; S.air = false; S.pitch = 0;
+  if (msg !== 'Plouf !') sfx.crash();
   emit(80, S.x, S.y + .5, S.z, S.vx * .3, 3, S.vz * .3, 6);
   endRun(msg);
 }
@@ -896,9 +1121,10 @@ function crashStep(dt) {
 }
 
 // ---------- Caméra, affichage ----------
+const XAX = new THREE.Vector3(1, 0, 0), qP = new THREE.Quaternion();
 const UP = new THREE.Vector3(0, 1, 0), qN = new THREE.Quaternion(), qH = new THREE.Quaternion(), nrm = new THREE.Vector3();
 const camLook = new THREE.Vector3(), tmp = new THREE.Vector3();
-const pp = { crouch: .2, lean: 0, plow: 0, air: false, ride: false };
+const pp = { crouch: .2, lean: 0, plow: 0, air: false, ride: false, grab: 0 };
 const ghostPose = { crouch: .3, lean: 0, plow: 0, air: false, ride: false };
 function updateSkier(dt) {
   const P = SNOW[S.snow];
@@ -907,6 +1133,7 @@ function updateSkier(dt) {
   if (S.air) nrm.copy(UP);
   else { const e = .5; nrm.set(-(H(S.x + e, S.z) - H(S.x - e, S.z)) / (2 * e), 1, -(H(S.x, S.z + e) - H(S.x, S.z - e)) / (2 * e)).normalize(); }
   qN.setFromUnitVectors(UP, nrm); qH.setFromAxisAngle(UP, S.h); qN.multiply(qH);
+  if (S.air) qN.multiply(qP.setFromAxisAngle(XAX, S.pitch));
   me.g.quaternion.slerp(qN, 1 - Math.exp(-14 * dt));
   const sp = Math.hypot(S.vx, S.vz);
   const kk = 1 - Math.exp(-8 * dt);
@@ -915,6 +1142,7 @@ function updateSkier(dt) {
   pp.crouch += (crouch - pp.crouch) * kk;
   pp.plow += ((keys.b && !S.air && !S.ride ? 1 : 0) - pp.plow) * kk;
   pp.lean = me.body.rotation.z; pp.air = S.air; pp.ride = !!S.ride;
+  pp.grab += ((S.air && keys.g ? 1 : 0) - pp.grab) * (1 - Math.exp(-12 * dt));
   // planter le bâton intérieur à chaque changement de virage
   const ts = Math.abs(S.turn) > .4 ? Math.sign(S.turn) : 0;
   if (ts && ts !== me.lastTurn && sp > 5 && !S.air) me.plant[ts > 0 ? 1 : 0] = 1;
@@ -939,15 +1167,16 @@ function updateCamera(dt, t) {
     // la caméra se place derrière le skieur, dans le sens où il glisse
     const wantYaw = sp > 3 && !S.ride ? Math.atan2(S.vx, S.vz) : S.ride ? Math.atan2(S.ride.dx, S.ride.dz) : S.h;
     camYaw = wrap(camYaw + wrap(wantYaw - camYaw) * (1 - Math.exp(-1.4 * dt)));
-    const sy = Math.sin(camYaw), cy = Math.cos(camYaw), back = 15 + sp * .25;
+    if (!looking && (lookIdle += dt) > 2.5) { const k = Math.exp(-.8 * dt); lookYaw *= k; lookPitch *= k; }
+    const yaw = camYaw + lookYaw, sy = Math.sin(yaw), cy = Math.cos(yaw), back = (15 + sp * .25) * zoom * (1 - lookPitch * .45);
     const cx = S.x - sy * back, cz = S.z - cy * back;
     // jamais sous le relief : la caméra passe au-dessus d'une pente qui monte derrière le skieur
-    want = tmp.set(cx, Math.max(S.y + 32 + sp * .35, H(cx, cz) + 14), cz);
-    look = new THREE.Vector3(S.x + sy * 11 + S.vx * .35, S.y, S.z + cy * 11 + S.vz * .35);
+    want = tmp.set(cx, Math.max(S.y + (32 + sp * .35) * zoom * (1 + lookPitch * .9), H(cx, cz) + 6), cz);
+    look = new THREE.Vector3(S.x + sy * 11 * zoom + S.vx * .35, S.y + Math.max(0, -lookPitch) * 14, S.z + cy * 11 * zoom + S.vz * .35);
   }
   const k = 1 - Math.exp(-(state === 'menu' ? 1.2 : 3.2) * dt);
   cam.position.lerp(want, k); camLook.lerp(look, k); cam.lookAt(camLook);
-  sun.position.set(S.x - 75, S.y + 60, S.z - 20); sun.target.position.set(S.x, S.y, S.z + 10);
+  sun.position.set(S.x + sunDir.x * 120, S.y + Math.max(sunDir.y, .25) * 120, S.z + sunDir.z * 120); sun.target.position.set(S.x, S.y, S.z);
   sky.position.copy(cam.position);
   water.position.set(Math.round(S.x / 50) * 50, SEA, Math.round(S.z / 50) * 50);
   water.material.uniforms.t.value = t / 1000;
@@ -966,7 +1195,7 @@ function endRun(msg) {
   }
   startRun();
 }
-let hudT = 0;
+let hudT = 0, lastBiome = -1, zoneT = 0;
 function hud(dt) {
   if ((toastT -= dt) <= 0) $('toast').classList.remove('on');
   if ((hudT -= dt) > 0) return; hudT = .1;
@@ -974,6 +1203,10 @@ function hud(dt) {
   $('hSpeed').textContent = Math.round(Math.hypot(S.vx, S.vz, S.air ? 0 : S.vy) * 3.6) + ' km/h';
   $('hTricks').textContent = best;
   $('hSnow').textContent = SNOW[S.snow].name;
+  $('hMeteo').textContent = weatherName() + ' · ' + clockText();
+  const b = biomeAt(S.x, S.z);
+  if (b !== lastBiome) { lastBiome = b; $('zone').textContent = BIOMES[b]; $('zone').classList.add('on'); zoneT = 3; }
+  if ((zoneT -= .1) < 0) $('zone').classList.remove('on');
 }
 
 // ---------- Parties ----------
@@ -987,6 +1220,7 @@ function showScreen(id) {
   $('plist').style.display = net && (playing || id === 'pause') ? 'grid' : 'none';
 }
 function start() {
+  audioInit();
   resetRun(); updateChunks(S.x, S.z, true); camYaw = S.h;
   state = 'play'; showScreen(null); cv.focus();
 }
@@ -1108,6 +1342,17 @@ function applyQuality(q) {
   flakes.o.visible = q === 'high';
   for (const b of $('quality').children) b.setAttribute('aria-pressed', String(b.dataset.q === q));
   resize();
+}
+for (const [id, key, ls] of [['musicSeg', 'music', 'hp-music'], ['sfxSeg', 'sfx', 'hp-sfx']]) {
+  const paint = () => { for (const b of $(id).children) b.setAttribute('aria-pressed', String((b.dataset.v === '1') === AU[key])); };
+  paint();
+  $(id).addEventListener('click', e => {
+    if (!e.target.dataset.v) return;
+    AU[key] = e.target.dataset.v === '1'; paint();
+    try { localStorage.setItem(ls, AU[key] ? '1' : '0'); } catch (_) {}
+    audioInit();
+    if (AU.ctx) { if (key === 'music') AU.musBus.gain.value = AU.music ? .2 : 0; else { AU.sfxBus.gain.value = AU.sfx ? 1 : 0; AU.chimeBus.gain.value = AU.sfx ? .5 : 0; } }
+  });
 }
 $('quality').addEventListener('click', e => { if (e.target.dataset.q) applyQuality(e.target.dataset.q); });
 $('swatches').replaceChildren(...PALETTE.map(c => {
@@ -1354,6 +1599,8 @@ function frame(t) {
   else if (state === 'crash') crashStep(dt);
   updateChunks(S.x, S.z, false);
   updateLifts(t / 1000);
+  applyEnv(dt);
+  audioUpdate(dt);
   updateSkier(dt);
   if (state === 'map' && net && (mapT -= dt) < 0) { mapT = .25; drawMarkers(); }
   for (const T of trails) if (T.dirty) buildTrail(T);
