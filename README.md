@@ -25,7 +25,15 @@ Jeu de ski en 3D jouable dans le navigateur, seul ou en ligne.
 | F | Pêcher près d'un ponton ou d'un trou dans la glace |
 | M | Plan des pistes et téléportation |
 | Clic droit + souris | Regarder autour ; molette pour zoomer |
+| C | Vue subjective (dans la peau du skieur) / vue extérieure |
+| V | Changer d'engin à l'arrêt : skis, snowboard, luge, trottinette des neiges, motoneige, moto |
+| ↑ / ↓ (motoneige, moto) | Accélérer / freiner |
+| F9 ou Ctrl+K | Panneau admin |
 | Échap | Pause |
+
+## Panneau admin
+
+F9 ou Ctrl+K : heure, météo, vitesse du jeu, invincible, vol libre, compteur d'images, téléportation, remise à zéro. Une fois le panneau utilisé, les descentes de la session ne vont plus au classement. Le panneau n'est pas protégé : n'importe qui qui connaît le raccourci peut l'ouvrir.
 
 ## En ligne
 
