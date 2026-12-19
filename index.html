@@ -1022,7 +1022,7 @@ const GEO_SKI = (() => {
 })();
 const GEO_BOOT = new THREE.BoxGeometry(.14, .2, .3).translate(0, .14, .02);
 const GEO_HELMET = new THREE.SphereGeometry(.14, 18, 12, 0, Math.PI * 2, 0, Math.PI * .56);
-const GEO_GOGGLE = new THREE.TorusGeometry(.12, .035, 6, 16, Math.PI * .9).rotateZ(Math.PI * .05).rotateX(Math.PI / 2 - .15).translate(0, .01, .02);
+const GEO_GOGGLE = new THREE.CylinderGeometry(.128, .128, .075, 18, 1, true, -1.05, 2.1).translate(0, .0, 0); // masque : bande courbe devant les yeux
 function makeSkier(color, o = {}) {
   const opt = { skis: true, poles: true, hat: 'helmet', pants: 0x232b3a, scarf: 0xe9e2d0, skin: 0xe8b896, ...o };
   const g = new THREE.Group(), body = new THREE.Group(); g.add(body);
@@ -1056,8 +1056,8 @@ function makeSkier(color, o = {}) {
   mk(new THREE.SphereGeometry(.118, 16, 12), skin, 0, 0, .005, head);
   if (opt.hat === 'helmet') {
     mk(GEO_HELMET, mat(0xf3f5f8, { roughness: .3 }), 0, .02, -.008, head);
-    mk(GEO_GOGGLE, mat(0xff8a2a, { roughness: .1, metalness: .7 }), 0, .02, .0, head);
-    mk(new THREE.TorusGeometry(.128, .012, 4, 20).rotateX(Math.PI / 2 - .15), dark, 0, .02, 0, head);
+    mk(GEO_GOGGLE, mat(0xff8a2a, { roughness: .1, metalness: .7, side: THREE.DoubleSide }), 0, .01, .0, head);
+    mk(new THREE.TorusGeometry(.127, .012, 4, 24).rotateX(Math.PI / 2), dark, 0, .01, 0, head);
   } else {
     const hc = mat(opt.hatColor || 0xc8402e, { roughness: .9 });
     mk(new THREE.SphereGeometry(.128, 14, 10, 0, Math.PI * 2, 0, Math.PI * .55), hc, 0, .025, 0, head);
@@ -1111,7 +1111,7 @@ function poseSkier(k, p, dt) {
   k.arms.forEach((A, i) => {
     const sd = i ? 1 : -1, pl = k.plant[i] = Math.max(0, k.plant[i] - dt * 2.5);
     let sh = -(.5 + cr * .3) - pl * .45, el = -.7;
-    if (wa) { sh = Math.sin(ph + (i ? 0 : Math.PI)) * .5 * wa; el = -.3; }
+    if (p.walker) { sh = Math.sin(ph + (i ? 0 : Math.PI)) * .5 * wa; el = -.25 - .1 * wa; }
     if (p.ride && !p.sit && i === 0) { sh = -2.7; el = -.2; }
     if (p.sit) { sh = -.6; el = -.9; }
     if (i === 0 && g > 0) { sh += (.35 - sh) * g; el += (-.1 - el) * g; }
@@ -1141,7 +1141,7 @@ VILLAGES.forEach((v, vi) => {
   }
 });
 const clearOfHouses = (x, z) => !statics.some(s => Math.hypot(s.x - x, s.z - z) < s.r + 2.5);
-const walkPose = { crouch: 0, walk: 0, walkAmt: 0 };
+const walkPose = { crouch: 0, walk: 0, walkAmt: 0, walker: true };
 function updateVillagers(dt) {
   for (const n of villagers) {
     const far = Math.hypot(n.x - S.x, n.z - S.z) > NPC_R;
@@ -1161,8 +1161,8 @@ function updateVillagers(dt) {
       }
     }
     n.ph += dt * (moving ? 7 : 0);
-    walkPose.walk = n.ph; walkPose.walkAmt += ((moving ? 1 : 0) - walkPose.walkAmt) * .5;
-    walkPose.walkAmt = moving ? 1 : 0;
+    n.wa = (n.wa || 0) + ((moving ? 1 : 0) - (n.wa || 0)) * (1 - Math.exp(-8 * dt));
+    walkPose.walk = n.ph; walkPose.walkAmt = n.wa;
     n.k.g.position.set(n.x, H(n.x, n.z), n.z); n.k.g.rotation.y = n.h;
     poseSkier(n.k, walkPose, dt);
     if (n.fire) n.k.arms.forEach(A => { A.sh.rotation.x = -1.1 + Math.sin(performance.now() / 700 + n.x) * .1; A.el.rotation.x = -.6; }); // mains tendues vers le feu
@@ -1184,9 +1184,13 @@ npcSkiers.forEach(n => n.k.g.traverse(o => o.castShadow = false));
 const npcP = {}, npcPose = { crouch: .3, lean: 0, plow: 0 };
 function updateNpcSkiers(dt) {
   for (const n of npcSkiers) {
-    n.s += n.v * dt;
-    if (n.s >= n.p.cum?.[n.p.cum.length - 1] - 2) { n.s = 0; n.p = PISTES[Math.floor(Math.random() * PISTES.length)]; }
+    if (n.rest > 0) { n.rest -= dt; n.k.g.visible = false; continue; } // « remonte » avant de repartir
     pisteSample(n.p, n.s, npcP);
+    // vitesse selon la pente, comme un vrai skieur prudent
+    const sl = clamp((H0(npcP.x, npcP.z) - H0(npcP.x + npcP.dx * 6, npcP.z + npcP.dz * 6)) / 6, 0, .7);
+    n.cv = (n.cv || 6) + ((4 + sl * 22) * n.v / 12 - (n.cv || 6)) * (1 - Math.exp(-dt));
+    n.s += n.cv * dt;
+    if (n.s >= n.p.cum[n.p.cum.length - 1] - 2) { n.s = 0; n.rest = 20 + Math.random() * 30; n.p = PISTES[Math.floor(Math.random() * PISTES.length)]; continue; }
     const w = Math.sin(n.s * .045 + n.ph), off = w * PISTE_W * n.amp, dw = Math.cos(n.s * .045 + n.ph) * .045 * PISTE_W * n.amp;
     const x = npcP.x - npcP.dz * off, z = npcP.z + npcP.dx * off;
     const far = Math.hypot(x - S.x, z - S.z) > NPC_R * 1.2;
@@ -1194,56 +1198,87 @@ function updateNpcSkiers(dt) {
     // direction : le long de la piste, plus le lacet
     const hx = npcP.dx - npcP.dz * dw, hz = npcP.dz + npcP.dx * dw;
     n.k.g.position.set(x, H(x, z), z); n.k.g.rotation.set(0, Math.atan2(hx, hz), 0);
-    n.lean += (-dw * 6 - n.lean) * (1 - Math.exp(-5 * dt));
+    n.lean += (clamp(-dw * 1.5, -.45, .45) - n.lean) * (1 - Math.exp(-5 * dt));
     npcPose.lean = n.lean; n.k.body.rotation.z = n.lean;
     poseSkier(n.k, npcPose, dt);
   }
 }
 // ---------- Engins : skis, snowboard, luge, trottinette des neiges, motoneige, moto ----------
-// grip/carry/turn : multiplicateurs de la glisse ; motor : puissance (m/s²) et vitesse max (m/s)
+// grip/carry/turn : multiplicateurs de la glisse ; motor : [poussée m/s², vitesse max m/s] ; seat : hauteur d'assise (unités du modèle)
 const VEH = {
   ski:   { label: 'Skis', grip: 1, carry: 1, turn: 1, seat: 0, lift: true },
-  board: { label: 'Snowboard', grip: .9, carry: .9, turn: .9, seat: 0, lift: true },
-  luge:  { label: 'Luge', grip: .5, carry: .6, turn: .6, mu: 1.25, seat: .32, lift: true },
-  scoot: { label: 'Trottinette des neiges', grip: .8, carry: .85, turn: .8, seat: .22, lift: true },
-  sled:  { label: 'Motoneige', grip: 1.3, carry: .8, turn: .85, seat: .62, motor: [7, 24] },
-  moto:  { label: 'Moto', grip: 1.15, carry: .85, turn: 1.05, seat: .74, motor: [9, 30] },
+  board: { label: 'Snowboard', grip: .9, carry: .9, turn: .9, seat: .05, lift: true },
+  luge:  { label: 'Luge', grip: .5, carry: .6, turn: .6, mu: 1.25, seat: .26, lift: true },
+  scoot: { label: 'Trottinette des neiges', grip: .8, carry: .85, turn: .8, seat: .2, lift: true },
+  sled:  { label: 'Motoneige', grip: 1.4, carry: 0, turn: .8, seat: .52, motor: [6, 22] },
+  moto:  { label: 'Moto', grip: 1.2, carry: 0, turn: .95, seat: .6, motor: [8, 28] },
 };
 const VEH_KEYS = Object.keys(VEH);
 let vehicle = 'ski';
 try { if (VEH[localStorage.getItem('hp-veh')]) vehicle = localStorage.getItem('hp-veh'); } catch (e) {}
-const vehG = new THREE.Group(); scene.add(vehG);
+const vehG = new THREE.Group(); vehG.scale.setScalar(1.55); scene.add(vehG); // même échelle que le personnage
 const vehModels = {};
-const box = (w, h, d, m, x = 0, y = 0, z = 0) => { const o = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m); o.position.set(x, y, z); o.castShadow = true; return o; };
+// profil de côté (y en fonction de z) extrudé sur la largeur, avec un léger arrondi
+function sideProfile(pts, width, bevel = .04) {
+  const s = new THREE.Shape(); pts.forEach(([z, y], i) => i ? s.lineTo(z, y) : s.moveTo(z, y));
+  return new THREE.ExtrudeGeometry(s, { depth: Math.max(.01, width - bevel * 2), bevelEnabled: bevel > 0, bevelThickness: bevel, bevelSize: bevel, bevelSegments: 2, curveSegments: 8 })
+    .translate(0, 0, -Math.max(.01, width - bevel * 2) / 2).rotateY(-Math.PI / 2);
+}
+const tube = (pts, r, m) => new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts.map(p => new THREE.Vector3(...p))), 24, r, 6), m);
+const part = (geo, m, x = 0, y = 0, z = 0) => { const o = new THREE.Mesh(geo, m); o.position.set(x, y, z); return o; };
 function buildVehicle(k) {
-  const g = new THREE.Group(), dark = mat(0x1a1e26, { roughness: .5 }), chrome = mat(0xc9ced6, { metalness: .8, roughness: .25 }), accent = mat(myColor, { roughness: .45 });
+  const g = new THREE.Group(), dark = mat(0x1c2027, { roughness: .55 }), chrome = mat(0xcfd4db, { metalness: .85, roughness: .25 });
+  const accent = mat(myColor, { roughness: .4 }), wood = mat(0xa86b3c, { roughness: .8 });
+  const skiGeo = (len, w) => sideProfile([[-len / 2, 0], [len / 2 - .15, 0], [len / 2, .12], [len / 2 - .03, .15], [len / 2 - .17, .03], [-len / 2, .03]], w, .01);
   if (k === 'board') {
-    const b = new THREE.Mesh(new THREE.CylinderGeometry(.24, .24, 1.55, 18, 1).rotateZ(Math.PI / 2).scale(1, .06, 1), accent); b.position.y = .03; b.rotation.y = Math.PI / 2; b.castShadow = true; g.add(b);
-    g.add(box(.2, .06, .26, dark, 0, .07, .27), box(.2, .06, .26, dark, 0, .07, -.27));
+    const s = new THREE.Shape(), Lb = .78, W = .15;
+    s.moveTo(-Lb + .12, -W); s.lineTo(Lb - .12, -W); s.quadraticCurveTo(Lb, -W, Lb, 0); s.quadraticCurveTo(Lb, W, Lb - .12, W); s.lineTo(-Lb + .12, W); s.quadraticCurveTo(-Lb, W, -Lb, 0); s.quadraticCurveTo(-Lb, -W, -Lb + .12, -W);
+    const deck = new THREE.Mesh(new THREE.ExtrudeGeometry(s, { depth: .025, bevelEnabled: true, bevelThickness: .008, bevelSize: .008, bevelSegments: 1 }).rotateX(-Math.PI / 2).rotateY(Math.PI / 2), accent);
+    deck.position.y = .02; g.add(deck);
+    for (const z of [-.25, .25]) { g.add(part(new THREE.BoxGeometry(.24, .04, .13), dark, 0, .06, z)); g.add(part(new THREE.BoxGeometry(.22, .18, .03), dark, 0, .14, z - .07)); }
   } else if (k === 'luge') {
-    for (const s of [-.28, .28]) { const r = box(.05, .06, 1.4, chrome, s, .05, 0); g.add(r); const c = new THREE.Mesh(new THREE.TorusGeometry(.16, .025, 6, 12, Math.PI), chrome); c.rotation.y = Math.PI / 2; c.position.set(s, .21, .7); g.add(c); }
-    for (let i = 0; i < 6; i++) g.add(box(.68, .04, .16, mat(0x9b6440), 0, .28, -.5 + i * .2));
-    for (const s of [-.28, .28]) for (const z of [-.5, .4]) g.add(box(.04, .22, .04, mat(0x7a4b2e), s, .16, z));
+    for (const x of [-.26, .26]) g.add(tube([[x, .03, -.62], [x, .02, .3], [x, .06, .58], [x, .22, .72], [x, .34, .62]], .025, chrome));
+    for (let i = 0; i < 7; i++) g.add(part(new THREE.BoxGeometry(.64, .035, .13), wood, 0, .27, -.52 + i * .16));
+    for (const x of [-.26, .26]) for (const z of [-.45, .3]) g.add(part(new THREE.CylinderGeometry(.025, .025, .25, 6), wood, x, .15, z));
+    g.add(tube([[-.26, .34, .62], [0, .38, .66], [.26, .34, .62]], .02, wood));
   } else if (k === 'scoot') {
-    g.add(box(.36, .06, 1.1, accent, 0, .2, -.05));
-    g.add(box(.12, .05, .95, dark, 0, .04, -.35), box(.14, .05, .6, dark, 0, .04, .62));
-    const col = new THREE.Mesh(new THREE.CylinderGeometry(.03, .03, 1.1, 8), chrome); col.position.set(0, .7, .55); col.rotation.x = -.25; g.add(col);
-    g.add(box(.62, .05, .05, dark, 0, 1.2, .68));
+    g.add(part(sideProfile([[-.55, 0], [.45, 0], [.55, .06], [.45, .08], [-.55, .08]], .32), accent, 0, .18, -.05));
+    g.add(part(skiGeo(.95, .14), dark, 0, 0, -.3), part(skiGeo(.6, .16), dark, 0, 0, .62));
+    g.add(part(new THREE.BoxGeometry(.06, .2, .06), dark, 0, .1, -.3), part(new THREE.BoxGeometry(.06, .2, .06), dark, 0, .1, .62));
+    g.add(tube([[0, .2, .5], [0, .8, .48], [0, 1.3, .42]], .028, chrome), tube([[-.28, 1.32, .4], [0, 1.3, .42], [.28, 1.32, .4]], .022, chrome));
+    for (const x of [-.28, .28]) g.add(part(new THREE.CylinderGeometry(.03, .03, .12, 8).rotateZ(Math.PI / 2), dark, x, 1.32, .4));
   } else if (k === 'sled') {
-    g.add(box(1, .5, 2.3, accent, 0, .55, 0), box(.9, .25, .9, dark, 0, .9, -.35));
-    const cowl = new THREE.Mesh(new THREE.CylinderGeometry(.5, .5, .9, 12, 1, false, 0, Math.PI).rotateZ(Math.PI / 2).rotateY(Math.PI / 2), accent); cowl.position.set(0, .8, .75); g.add(cowl);
-    g.add(box(.7, .45, .05, new THREE.MeshStandardMaterial({ color: 0xa8d2ef, transparent: true, opacity: .55, roughness: .1 }), 0, 1.25, .55));
-    g.add(box(.9, .35, 1.5, dark, 0, .2, -.5));
-    for (const s of [-.55, .55]) { g.add(box(.14, .05, 1.2, chrome, s, .05, 1.2)); g.add(box(.05, .45, .05, dark, s, .25, 1.1)); }
-    g.add(box(.7, .05, .05, dark, 0, 1.15, .3));
+    // carrosserie : capot plongeant, assise, arrière court
+    g.add(part(sideProfile([[-.95, .28], [-.95, .55], [-.2, .62], [.15, .6], [.55, .85], [.95, .55], [1.1, .3], [.6, .22], [-.95, .22]], .78, .06), accent));
+    g.add(part(sideProfile([[-.9, .6], [.15, .6], [.18, .78], [-.85, .78]], .5, .05), dark)); // selle
+    g.add(part(new THREE.CylinderGeometry(.55, .55, .5, 16, 1, true, -1.1, 2.2).rotateX(Math.PI / 2 - .5), new THREE.MeshStandardMaterial({ color: 0xbfe0f5, transparent: true, opacity: .5, roughness: .1, side: THREE.DoubleSide }), 0, .82, .2));
+    g.add(part(new THREE.BoxGeometry(.66, .3, 1.45), dark, 0, .17, -.45)); // chenille
+    for (let i = 0; i < 9; i++) g.add(part(new THREE.BoxGeometry(.68, .03, .05), mat(0x3a3f48), 0, .02, -1.1 + i * .16));
+    for (const x of [-.48, .48]) { g.add(part(skiGeo(1, .13), dark, x, 0, .95)); g.add(tube([[x * .8, .45, .7], [x, .2, .9], [x, .06, .95]], .03, dark)); }
+    g.add(tube([[-.32, .98, .15], [0, .92, .22], [.32, .98, .15]], .025, chrome));
+    g.add(part(new THREE.SphereGeometry(.07, 10, 8), new THREE.MeshBasicMaterial({ color: 0xfff3c4 }), 0, .62, 1.0));
   } else if (k === 'moto') {
-    const wheel = z => { const w = new THREE.Mesh(new THREE.TorusGeometry(.36, .13, 8, 20), dark); w.rotation.y = Math.PI / 2; w.position.set(0, .49, z); return w; };
-    g.add(wheel(.72), wheel(-.72));
-    g.add(box(.22, .3, 1.1, accent, 0, .82, 0), box(.3, .26, .5, accent, 0, 1.02, .28), box(.26, .1, .65, dark, 0, 1.02, -.25));
-    const fork = new THREE.Mesh(new THREE.CylinderGeometry(.03, .03, .9, 6), chrome); fork.position.set(0, .9, .62); fork.rotation.x = .35; g.add(fork);
-    g.add(box(.7, .04, .04, dark, 0, 1.32, .5), box(.2, .18, .5, dark, 0, .55, -.15));
+    const wheel = z => {
+      const w = new THREE.Group();
+      w.add(part(new THREE.TorusGeometry(.33, .11, 10, 22), dark));
+      w.add(part(new THREE.CylinderGeometry(.24, .24, .06, 18).rotateX(Math.PI / 2), chrome));
+      for (let i = 0; i < 14; i++) { const a = i / 14 * Math.PI * 2; const c = part(new THREE.BoxGeometry(.06, .06, .16), dark, Math.cos(a) * .43, Math.sin(a) * .43, 0); w.add(c); } // crampons
+      w.rotation.y = Math.PI / 2; w.position.set(0, .44, z); return w;
+    };
+    g.add(wheel(.7), wheel(-.68));
+    g.add(part(sideProfile([[-.35, .78], [.05, .9], [.42, .95], [.5, .82], [.2, .7], [-.3, .66]], .34, .05), accent)); // réservoir
+    g.add(part(sideProfile([[-.85, .95], [-.3, .92], [.05, .95], [.05, 1.02], [-.85, 1.04]], .26, .04), dark)); // selle
+    g.add(part(sideProfile([[-1.05, .98], [-.7, .92], [-.55, 1.0], [-1.0, 1.08]], .22, .03), accent)); // garde-boue arrière
+    g.add(tube([[0, .44, -.68], [0, .62, -.2], [0, .6, .2], [0, .85, .55]], .04, chrome), tube([[.1, .44, -.68], [.1, .8, -.25], [.1, .78, .1]], .025, chrome));
+    for (const x of [-.09, .09]) g.add(tube([[x, .44, .7], [x, .9, .56], [x, 1.18, .46]], .03, chrome));
+    g.add(tube([[-.36, 1.22, .42], [0, 1.18, .46], [.36, 1.22, .42]], .022, dark));
+    g.add(part(sideProfile([[.55, .82], [.9, .78], [.95, .7], [.6, .74]], .22, .02), accent)); // garde-boue avant
+    g.add(part(new THREE.BoxGeometry(.22, .2, .5), mat(0x555b66, { metalness: .6, roughness: .4 }), 0, .55, -.05)); // moteur
+    g.add(tube([[.12, .45, .05], [.16, .5, -.5], [.16, .75, -.9]], .035, chrome)); // échappement
   }
-  g.traverse(o => o.castShadow = true);
+  // le pilote est assis au milieu de la selle
+  if (k === 'sled') g.position.z = .42; else if (k === 'moto') g.position.z = .3; else if (k === 'scoot') g.position.z = .05;
+  g.traverse(o => { if (o.isMesh) o.castShadow = true; });
   g.visible = false; vehG.add(g);
   return g;
 }
@@ -1257,24 +1292,33 @@ function setVehicle(k) {
   me.arms.forEach(a => a.pole.visible = k === 'ski');
   for (const b of document.querySelectorAll('#vehSeg button')) b.setAttribute('aria-pressed', String(b.dataset.v === k));
 }
-// ajuste la posture du personnage selon l'engin (après poseSkier)
-function poseVehicle(k, dt) {
-  const v = vehicle;
-  me.body.rotation.y = v === 'board' ? -Math.PI / 2 : 0;
+// posture du personnage selon l'engin (après poseSkier) : pieds sur la planche, mains au guidon
+function poseVehicle() {
+  const v = vehicle, Lg = me.legs, A = me.arms;
+  me.body.rotation.y = 0; me.head.rotation.y = 0;
   if (v === 'ski') return;
-  const L = me.legs, A = me.arms;
-  if (v === 'board') { A.forEach((a, i) => { a.sh.rotation.set(-.2, 0, (i ? 1 : -1) * 1.1); a.el.rotation.x = -.2; }); return; }
-  if (v === 'luge') {
-    L.forEach(l => { l.hip.rotation.set(-1.5, 0, 0); l.knee.rotation.x = .05; l.hip.position.y = .1; });
-    me.torso.position.y = .1; me.torso.rotation.x = -.45; me.head.rotation.x = .5;
-    A.forEach((a, i) => { a.sh.rotation.set(.4, 0, (i ? 1 : -1) * .5); a.el.rotation.x = -.2; });
+  const legs = (hip, knee, spread, y) => Lg.forEach((l, i) => { l.hip.rotation.set(hip, 0, (i ? 1 : -1) * spread); l.knee.rotation.x = knee; l.hip.position.y = y; });
+  if (v === 'board') {
+    me.body.rotation.y = -Math.PI / 2;
+    Lg.forEach((l, i) => { l.hip.position.x = (i ? 1 : -1) * .2; l.hip.rotation.z = (i ? -1 : 1) * .2; });
+    me.head.rotation.y = Math.PI / 2 * .8; // regarde vers l'avant
+    A.forEach((a, i) => { a.sh.rotation.set(-.15, 0, (i ? 1 : -1) * .9); a.el.rotation.x = -.35; });
     return;
   }
-  if (v === 'scoot') { me.torso.rotation.x = .25; A.forEach((a, i) => { a.sh.rotation.set(-1.15, 0, (i ? 1 : -1) * .25); a.el.rotation.x = -.25; }); return; }
-  // motoneige et moto : assis, mains au guidon
-  L.forEach((l, i) => { l.hip.rotation.set(-1.25, 0, (i ? 1 : -1) * -.25); l.knee.rotation.x = 1.6; l.hip.position.y = .3; });
-  me.torso.position.y = .3; me.torso.rotation.x = v === 'moto' ? .45 : .2;
-  A.forEach((a, i) => { a.sh.rotation.set(-1.1, 0, (i ? 1 : -1) * .3); a.el.rotation.x = -.4; });
+  if (v === 'luge') {
+    legs(-1.5, .08, .12, .05); me.torso.position.y = .05; me.torso.rotation.x = -.5; me.head.rotation.x = .55;
+    A.forEach((a, i) => { a.sh.rotation.set(-.2, 0, (i ? 1 : -1) * .35); a.el.rotation.x = -.6; });
+    return;
+  }
+  if (v === 'scoot') {
+    me.torso.rotation.x = .3; me.head.rotation.x = -.2;
+    A.forEach((a, i) => { a.sh.rotation.set(-.95, 0, (i ? 1 : -1) * .3); a.el.rotation.x = -.25; });
+    return;
+  }
+  // motoneige et moto : assis, genoux pliés, mains au guidon
+  legs(-1.3, 1.65, .32, .2); me.torso.position.y = .2;
+  me.torso.rotation.x = v === 'moto' ? .5 : .3; me.head.rotation.x = -.35;
+  A.forEach((a, i) => { a.sh.rotation.set(v === 'moto' ? -1.05 : -.85, 0, (i ? 1 : -1) * .35); a.el.rotation.x = -.35; });
 }
 // ---------- Remontées mécaniques ----------
 const mSteel = mat(0x3a424e, { metalness: .55, roughness: .4 }), mYellow = mat(0xf2b632, { roughness: .5 }), mRed = mat(0xc8342b, { roughness: .45 });
@@ -1576,7 +1620,7 @@ function step(dt) {
   const P = SNOW[S.snow], V = VEH[vehicle], M = V.motor;
   let sp0 = Math.hypot(S.vx, S.vz);
   // direction : plus vif à basse vitesse, plus posé en vitesse
-  const rate = S.air ? 6.2 : (2 + 1.2 * (1 - Math.min(sp0 / 20, 1))) * V.turn;
+  const rate = S.air ? 6.2 : (2 + 1.2 * (1 - Math.min(sp0 / 20, 1))) * V.turn * (M ? clamp(sp0 / 4, .25, 1) : 1);
   let dh = ((keys.l ? 1 : 0) - (keys.r ? 1 : 0)) * rate * dt;
   if (held && !keys.l && !keys.r) {
     if (S.air) dh = Math.abs(ptrN) > .25 ? -Math.sign(ptrN) * rate * dt : 0;
@@ -1708,7 +1752,7 @@ function standUp() {
   for (let i = 0; i < 60 && (hitObstacle(S.x, S.z, S.y) || inWater(S.x, S.z)); i++) { S.x -= S.cdx * 1.5; S.z -= S.cdz * 1.5; S.y = H(S.x, S.z); }
   S.x -= S.cdx; S.z -= S.cdz; S.y = H(S.x, S.z);
   S.vx = S.vz = S.vy = 0; S.h = downhill(S.x, S.z); S.brk = true;
-  me.g.rotation.set(0, 0, 0);
+  me.g.rotation.set(0, 0, 0); meQ.copy(me.g.quaternion);
   state = 'play'; startRun();
 }
 function crashStep(dt) {
@@ -1771,7 +1815,8 @@ function fishStep(dt, t) {
 }
 // ---------- Caméra, affichage du skieur ----------
 const XAX = new THREE.Vector3(1, 0, 0), ZAX = new THREE.Vector3(0, 0, 1), qP = new THREE.Quaternion();
-let camMode = 'third';
+let camMode = 'third', vRoll = 0;
+const meQ = new THREE.Quaternion(), qR = new THREE.Quaternion();
 function toggleCam() { camMode = camMode === 'fps' ? 'third' : 'fps'; cam.near = camMode === 'fps' ? .08 : .5; cam.updateProjectionMatrix(); camSnap = true; toast(camMode === 'fps' ? 'Vue subjective' : 'Vue extérieure', 'Touche C pour changer'); }
 const UP = new THREE.Vector3(0, 1, 0), qN = new THREE.Quaternion(), qH = new THREE.Quaternion(), nrm = new THREE.Vector3();
 const camLook = new THREE.Vector3(), tmp = new THREE.Vector3(), lookV = new THREE.Vector3();
@@ -1780,7 +1825,7 @@ const ghostPose = { crouch: .3, lean: 0, plow: 0, air: false, ride: false };
 let camSnap = false;
 function updateSkier(dt) {
   const P = SNOW[S.snow], V = VEH[vehicle], sink = S.air || S.ride ? 0 : P.sink * (vehicle === 'ski' || vehicle === 'board' ? 1 : .3);
-  me.g.position.set(S.x, S.y - sink + (S.ride ? 0 : V.seat), S.z);
+  me.g.position.set(S.x, S.y - sink + (S.ride ? 0 : V.seat * 1.55), S.z);
   vehG.position.set(S.x, S.y - sink, S.z); vehG.visible = !S.fish;
   me.g.visible = camMode !== 'fps';
   if (state === 'crash') return;
@@ -1788,9 +1833,12 @@ function updateSkier(dt) {
   else { const e = .5; nrm.set(-(H(S.x + e, S.z) - H(S.x - e, S.z)) / (2 * e), 1, -(H(S.x, S.z + e) - H(S.x, S.z - e)) / (2 * e)).normalize(); }
   qN.setFromUnitVectors(UP, nrm); qH.setFromAxisAngle(UP, S.h); qN.multiply(qH);
   if (S.air) qN.multiply(qP.setFromAxisAngle(XAX, S.pitch));
-  me.g.quaternion.slerp(qN, 1 - Math.exp(-14 * dt));
-  vehG.quaternion.copy(me.g.quaternion);
-  if (V.motor) vehG.quaternion.multiply(qP.setFromAxisAngle(ZAX, clamp(-S.turn * Math.hypot(S.vx, S.vz) * .025, -.55, .55) * (vehicle === 'moto' ? 1 : .25)));
+  meQ.slerp(qN, 1 - Math.exp(-14 * dt));
+  // inclinaison dans les virages (moto surtout), sans s'accumuler d'une image à l'autre
+  const roll = V.motor && !S.ride ? clamp(-S.turn * Math.hypot(S.vx, S.vz) * .03, -.6, .6) * (vehicle === 'moto' ? 1 : .2) : 0;
+  vRoll += (roll - vRoll) * (1 - Math.exp(-6 * dt));
+  vehG.quaternion.copy(meQ).multiply(qR.setFromAxisAngle(ZAX, vRoll));
+  me.g.quaternion.copy(V.motor && !S.ride ? vehG.quaternion : meQ);
   const sp = Math.hypot(S.vx, S.vz), kk = 1 - Math.exp(-8 * dt);
   me.body.rotation.z += (clamp(-S.turn * sp * .011, -.6, .6) - me.body.rotation.z) * kk;
   const crouch = S.ride ? .1 : S.air ? .75 : keys.b ? .35 : clamp((sp - 8) / 20, 0, .55);
@@ -1803,8 +1851,7 @@ function updateSkier(dt) {
   if (ts && ts !== me.lastTurn && sp > 5 && !S.air) me.plant[ts > 0 ? 1 : 0] = 1;
   if (ts) me.lastTurn = ts;
   poseSkier(me, pp, dt);
-  if (!S.ride) poseVehicle(vehicle, dt); else me.body.rotation.y = 0;
-  if (V.motor) me.g.quaternion.copy(vehG.quaternion);
+  if (!S.ride) poseVehicle(); else { me.body.rotation.y = 0; me.head.rotation.y = 0; }
   placeCarrier();
 }
 let camYaw = 0;
