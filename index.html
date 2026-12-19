@@ -2351,6 +2351,10 @@ function resize() {
   spray.m.uniforms.k.value = flakes.m.uniforms.k.value = smoke.m.uniforms.k.value = k;
 }
 addEventListener('resize', resize); applyQuality(quality);
+// compile tous les shaders d'avance (engins compris) pour éviter une saccade au premier affichage
+for (const k of VEH_KEYS) if (k !== 'ski') { vehModels[k] = vehModels[k] || buildVehicle(k); vehModels[k].visible = true; }
+try { R.compile(scene, cam); } catch (e) {}
+setVehicle(vehicle);
 let lastT = performance.now(), mapT = 0;
 function frame(t) {
   requestAnimationFrame(frame);
