@@ -140,7 +140,9 @@ button:focus-visible{outline:3px solid var(--acc);outline-offset:3px}
         <p>Skie avec les autres en direct. La piste publique réunit tout le monde ; un code crée une piste privée à partager avec tes amis.</p>
         <button class="go" id="pub" type="button">Piste publique</button>
         <div class="row"><input id="code" maxlength="24" placeholder="Code de piste privée" aria-label="Code de piste privée" autocomplete="off"><button class="alt" id="joinCode" type="button">Rejoindre</button></div>
+        <div class="row" id="nickRow" hidden><input id="nick" maxlength="16" placeholder="Ton pseudo" aria-label="Ton pseudo" autocomplete="nickname"></div>
         <div class="status" id="netStatus" role="status"></div>
+        <p class="status" id="mqttNote" hidden>Ta position, ta couleur et ton pseudo passent par un serveur public gratuit (HiveMQ) : n'y mets rien de personnel.</p>
       </div>
       <div class="sub" id="subSet" hidden>
         <div class="setrow"><span>Graphismes</span><div class="seg" id="quality"><button type="button" data-q="high">Beaux</button><button type="button" data-q="low">Rapides</button></div></div>
@@ -1047,7 +1049,7 @@ function renderPlist() {
   if (!net) return;
   const rows = online.peers.filter(p => p.kind === 'viewer').map(p => {
     const q = p.presence || {};
-    return { me: p.sameTab, c: COLOR_RE.test(q.c) ? q.c : '#888888', d: Number.isFinite(q.d) ? Math.max(0, Math.round(q.d)) : 0, n: p.sameTab ? 'Toi' : ((p.by && names[p.by]) || 'Skieur') };
+    return { me: p.sameTab, c: COLOR_RE.test(q.c) ? q.c : '#888888', d: Number.isFinite(q.d) ? Math.max(0, Math.round(q.d)) : 0, n: p.sameTab ? 'Toi' : ((p.by && names[p.by]) || nick(q.n) || 'Skieur') };
   }).sort((a, b) => b.d - a.d).slice(0, 8);
   $('plist').replaceChildren(...rows.map(r => {
     const li = document.createElement('li');
@@ -1063,7 +1065,7 @@ async function leaveNet() {
   if (n) await n.leave().catch(() => {});
 }
 async function goOnline(code) {
-  if (!roomNS) return netStatus("Le mode en ligne n'est pas disponible ici : ouvre le jeu depuis Claude, connecté.");
+  if (!roomNS) return netStatus('Connexion au serveur en cours, réessaie dans quelques secondes.');
   const name = 'p-' + (code || 'publique').toLowerCase().normalize('NFD').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40);
   if (name === 'p-') return netStatus('Choisis un code avec des lettres ou des chiffres.');
   netStatus('Connexion…');
@@ -1104,7 +1106,7 @@ function updateGhosts(dt) {
     const vis = tmp.z < 1 && Math.abs(tmp.x) < 1.1 && Math.abs(tmp.y) < 1.1;
     gh.lab.style.display = vis ? 'block' : 'none';
     if (vis) { gh.lab.style.left = (tmp.x + 1) / 2 * innerWidth + 'px'; gh.lab.style.top = (1 - tmp.y) / 2 * innerHeight + 'px'; }
-    gh.lab.textContent = (p.by && names[p.by]) || 'Skieur';
+    gh.lab.textContent = (p.by && names[p.by]) || nick(q.n) || 'Skieur';
   }
   for (const [id, gh] of ghosts) if (!seen.has(id)) { scene.remove(gh.g); gh.lab.remove(); ghosts.delete(id); }
 }
@@ -1122,8 +1124,88 @@ function renderBoard(rows, myId) {
   for (const n of document.querySelectorAll('.lbnote')) n.textContent = rows.length ? '' : 'Personne encore. À toi l’honneur.';
 }
 
+// ---------- En ligne hors de Claude : serveur public MQTT (HiveMQ), sans compte ----------
+const nick = s => typeof s === 'string' ? s.replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2066-\u2069]/g, '').trim().slice(0, 16) : '';
+const myNick = () => nick($('nick').value) || 'Skieur';
+try { $('nick').value = localStorage.getItem('hp-nick') || ''; } catch (e) {}
+$('nick').addEventListener('input', () => { try { localStorage.setItem('hp-nick', $('nick').value); } catch (e) {} });
+function loadScript(src) {
+  return new Promise((res, rej) => { const s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = rej; document.head.append(s); });
+}
+async function initMqtt() {
+  $('nickRow').hidden = false; $('mqttNote').hidden = false;
+  for (const n of document.querySelectorAll('.lbnote')) n.textContent = 'Connexion au classement…';
+  try { await loadScript('https://unpkg.com/mqtt@5.10.1/dist/mqtt.min.js'); } catch (e) { return; }
+  let myId = null;
+  try { myId = localStorage.getItem('hp-id'); } catch (e) {}
+  if (!/^[a-z0-9]{10}$/.test(myId || '')) { myId = (Math.random().toString(36).slice(2) + '0000000000').slice(0, 10); try { localStorage.setItem('hp-id', myId); } catch (e) {} }
+  const T = 'hors-piste-eoleeee/v1/';
+  const client = mqtt.connect('wss://broker.hivemq.com:8884/mqtt', { clientId: 'hp_' + myId + Math.random().toString(36).slice(2, 6), reconnectPeriod: 4000, connectTimeout: 8000 });
+  const scores = new Map(), peers = new Map();
+  let cur = null, peerFns = [], self = {};
+  const renderScores = () => {
+    const rows = [...scores.values()].sort((a, b) => b.best - a.best).slice(0, 8);
+    for (const r of rows) names[r.uid] = r.n || 'Skieur';
+    renderBoard(rows, 'm:' + myId);
+  };
+  const emitPeers = () => {
+    const list = [{ peer: myId, by: null, sameTab: true, kind: 'viewer', presence: self }]
+      .concat([...peers].map(([id, v]) => ({ peer: id, by: null, sameTab: false, kind: 'viewer', presence: v.q })));
+    for (const f of peerFns) f({ peers: list });
+    $('online').textContent = cur && list.length > 1 ? list.length + ' skieurs sur ta piste' : '';
+  };
+  setInterval(() => { const old = Date.now() - 6000; let ch = false; for (const [id, v] of peers) if (v.t < old) { peers.delete(id); ch = true; } if (ch) emitPeers(); }, 1000);
+  client.on('connect', () => { client.subscribe(T + 's/+'); if (cur) client.subscribe(cur + 'p/+'); });
+  client.on('message', (topic, buf) => {
+    let q; try { q = JSON.parse(buf.toString()); } catch (e) { return; }
+    if (!q || typeof q !== 'object') return;
+    if (topic.startsWith(T + 's/')) {
+      const id = topic.slice(T.length + 2);
+      if (Number.isFinite(q.best) && q.best > 0 && q.best < 1e6) { scores.set(id, { uid: 'm:' + id, best: Math.round(q.best), n: nick(q.n) }); renderScores(); }
+      return;
+    }
+    if (cur && topic.startsWith(cur + 'p/')) {
+      const id = topic.slice(cur.length + 2);
+      if (id === myId) return;
+      if (q.bye) peers.delete(id); else peers.set(id, { q: { ...q, n: nick(q.n) }, t: Date.now() });
+      emitPeers();
+    }
+  });
+  resolveNames = async () => {};
+  roomNS = {
+    join: async name => {
+      if (!client.connected) await new Promise((res, rej) => { client.once('connect', res); setTimeout(() => rej(new Error('timeout')), 8000); });
+      const room = T + 'r/' + name + '/';
+      cur = room; peers.clear(); client.subscribe(room + 'p/+');
+      return {
+        name,
+        presence: async p => { self = p; if (cur === room) client.publish(room + 'p/' + myId, JSON.stringify({ ...p, n: myNick() })); },
+        onPeers: fn => { peerFns.push(fn); setTimeout(emitPeers); return () => { peerFns = peerFns.filter(f => f !== fn); }; },
+        leave: async () => { client.publish(room + 'p/' + myId, '{"bye":1}'); client.unsubscribe(room + 'p/+'); if (cur === room) cur = null; peers.clear(); peerFns = []; emitPeers(); },
+      };
+    },
+  };
+  startPresence();
+  online.submit = sc => { if (sc >= best) client.publish(T + 's/' + myId, JSON.stringify({ best: sc, n: myNick() }), { retain: true, qos: 1 }); };
+  setTimeout(() => { if (!scores.size) for (const n of document.querySelectorAll('.lbnote')) n.textContent = 'Personne encore. À toi l’honneur.'; }, 6000);
+}
+function startPresence() {
+  let last = '', lastAt = 0;
+  setInterval(() => {
+    if (!net) { last = ''; return; }
+    const r2 = v => Math.round(v * 100) / 100;
+    const st = state === 'menu' ? 'menu' : state === 'crash' ? 'crash' : 'play';
+    const p = { x: r2(S.x), y: r2(S.y), z: r2(S.z), h: r2(S.h), c: myColor, st, d: score() };
+    const j = JSON.stringify(p);
+    if (j === last && Date.now() - lastAt < 2000) return; // un signe de vie toutes les 2 s
+    last = j; lastAt = Date.now();
+    net.presence(p).catch(() => {});
+    renderPlist();
+  }, 100);
+}
+
 (async () => {
-  if (!window.claude?.use) return;
+  if (!window.claude?.use) return initMqtt();
   const [room, db, user] = await Promise.all(['room', 'db', 'user'].map(n => claude.use(n).catch(() => null)));
   const uid = user ? await user.id().catch(() => null) : null;
   myUid = uid; roomNS = room;
@@ -1138,16 +1220,7 @@ function renderBoard(rows, myId) {
       $('lobbyN').textContent = n > 1 ? '· ' + n : '';
       $('online').textContent = n > 1 ? n + ' joueurs connectés' : '';
     }, () => {});
-    let last = '';
-    setInterval(() => {
-      if (!net) { last = ''; return; }
-      const r2 = v => Math.round(v * 100) / 100;
-      const st = state === 'menu' ? 'menu' : state === 'crash' ? 'crash' : 'play';
-      const p = { x: r2(S.x), y: r2(S.y), z: r2(S.z), h: r2(S.h), c: myColor, st, d: Math.round(Math.max(0, S.maxZ - 8)) };
-      const j = JSON.stringify(p); if (j === last) return; last = j;
-      net.presence(p).catch(() => {});
-      renderPlist();
-    }, 100);
+    startPresence();
   }
   if (db && uid) {
     let mine = null; // null tant que la lecture n'a pas répondu
