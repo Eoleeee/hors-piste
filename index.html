@@ -101,7 +101,7 @@ button:focus-visible{outline:3px solid var(--acc);outline-offset:3px}
 #plist li i{width:10px;height:10px;border-radius:50%;flex:none}
 #plist li span{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #plist li b{font-variant-numeric:tabular-nums}
-.mapcard{background:var(--panel);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);border-radius:22px;padding:16px;display:flex;flex-direction:column;gap:12px;max-height:100%;width:min(620px,100%);box-shadow:0 20px 60px rgba(15,27,45,.25)}
+.mapcard{background:var(--panel);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);border-radius:22px;padding:16px;display:flex;flex-direction:column;gap:12px;max-height:100%;width:min(1000px,100%);box-shadow:0 20px 60px rgba(15,27,45,.25)}
 .maphead{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
 .maphead h2{margin:0;font-size:22px;font-weight:800;flex:1}
 .maphead p{margin:0;width:100%;color:var(--soft);font-size:14px}
@@ -185,7 +185,7 @@ const wrap = a => Math.atan2(Math.sin(a), Math.cos(a));
 const sm = t => t <= 0 ? 0 : t >= 1 ? 1 : t * t * (3 - 2 * t);
 const G = 9.81;
 
-// ---------- Terrain : même graine pour tout le monde, donc même montagne en ligne ----------
+// ---------- Île gelée : même graine pour tout le monde, donc même monde en ligne ----------
 function hash(i, j) {
   let h = (Math.imul(i, 374761393) + Math.imul(j, 668265263)) | 0;
   h = Math.imul(h ^ (h >>> 13), 1274126177); h ^= h >>> 16;
@@ -199,20 +199,53 @@ function vn(x, z) {
 }
 function fbm(x, z, o) { let s = 0, a = .5, f = 1; for (let i = 0; i < o; i++) { s += a * vn(x * f + i * 17.3, z * f - i * 9.1); a *= .5; f *= 2.03; } return s; }
 function ridge(x, z) { let s = 0, a = .5, f = 1; for (let i = 0; i < 4; i++) { const n = 1 - Math.abs(vn(x * f + i * 31.7, z * f + i * 7.7)); s += a * n * n; a *= .5; f *= 2.1; } return s; }
-const center = z => Math.sin(z * .0035) * 45 + vn(3.7, z * .004) * 35;
 
-// Domaine fini : sommet à z=0, village en bas à z=ZMAX
-const ZMAX = 1920;
-function slopeY(z) {
-  if (z < -250) return 340 + 320 * sm((-250 - z) / 380); // crête sommitale
-  if (z < 0) return -.36 * z + .004 * z * z;
-  if (z <= ZMAX) return -.36 * z;
-  const e = z - ZMAX; // replat du village puis mur du fond
-  return -.36 * ZMAX - 21.6 * (1 - Math.exp(-e / 60)) + sm((e - 260) / 160) * 160;
+const SEA = 0, AX = 1300, AZ = 880;
+// Sommets : x, z, rayon, hauteur
+const PEAKS = [[-100, -250, 700, 300], [-850, -430, 320, 150], [700, -480, 350, 160], [960, 170, 300, 130], [-720, 260, 330, 150], [180, 440, 360, 160], [-320, 600, 250, 110], [640, 620, 240, 100]]
+  .map(([x, z, r, h]) => ({ x, z, r, h }));
+// Lacs gelés : x, z, rayon
+const LAKES = [[440, -150, 140], [-470, -40, 95], [760, 360, 115], [-60, 300, 85], [1020, -260, 90]].map(([x, z, r]) => ({ x, z, r }));
+function landMask(x, z) {
+  const e = Math.pow(Math.pow(Math.abs(x) / AX, 4) + Math.pow(Math.abs(z) / AZ, 4), .25) + fbm(x * .003, z * .003, 3) * .2 + vn(x * .013, z * .013) * .035;
+  return 1 - e;
 }
-// Téléskis : [nom, z du bas, z du haut, décalage latéral]
-const LIFTS = [['Les Sapins', 560, 40, -24], ['La Combe', 1100, 500, 26], ['Grand Couloir', 1650, 1050, -26], ['Le Village', 1985, 1560, 24]].map(([name, zb, zt, xo]) => {
-  const b = { x: center(zb) + xo, z: zb }, t = { x: center(zt) + xo, z: zt };
+function mountains(x, z) {
+  let m = 0;
+  for (const p of PEAKS) {
+    const dx = x - p.x, dz = z - p.z, d2 = dx * dx + dz * dz;
+    if (d2 >= p.r * p.r) continue;
+    const t = 1 - Math.sqrt(d2) / p.r;
+    m += p.h * t * t * (3 - 2 * t); // dôme : pentes skiables, max ~0,65
+  }
+  return m;
+}
+function lakeAt(x, z) {
+  let k = 0;
+  for (const l of LAKES) { const d = Math.hypot(x - l.x, z - l.z) / l.r + vn(x * .03, z * .03) * .12; k = Math.max(k, sm((1 - d) / .22)); }
+  return k;
+}
+function riverAt(x, z, mt) { return sm((.045 - Math.abs(vn(x * .0032 + 11, z * .0032 - 4))) / .02) * (1 - sm((mt - 20) / 40)); }
+// glace : 0..1 (lacs et rivières gelés)
+function iceAt(x, z) { const mt = mountains(x, z); return Math.max(lakeAt(x, z), riverAt(x, z, mt)); }
+function H0(x, z) {
+  const m = landMask(x, z);
+  if (m < -.05) return SEA - 9;
+  let mt = mountains(x, z);
+  const k = mt / (mt + 40);
+  mt += (ridge(x * .006, z * .006) * 26 + ridge(x * .02, z * .02) * 6) * k; // crêtes et combes
+  let y = 7 + fbm(x * .004, z * .004, 3) * 9 + vn(x * .07, z * .07) * 1.1 + vn(x * .19 + 40, z * .19) * .3 + mt;
+  const ice = Math.max(lakeAt(x, z), riverAt(x, z, mt));
+  y += (3 - y) * ice * .95;
+  // falaises de la côte
+  const c = sm(m / .035);
+  return SEA - 9 + (y + 9) * c;
+}
+
+// Téléskis : [nom, sommet, angle en degrés]
+const LIFTS = [['Le Grand Pic', 0, 60], ['Pic Nord', 0, 270], ['Les Crêtes', 2, 0], ['Le Dôme', 5, 330], ["L'Ouest", 4, 270], ['Pic des Glaces', 1, 150]].map(([name, pi, ang]) => {
+  const p = PEAKS[pi], a = ang * Math.PI / 180, sx = Math.sin(a), sz = Math.cos(a);
+  const b = { x: p.x + sx * p.r * .85, z: p.z + sz * p.r * .85 }, t = { x: p.x + sx * p.r * .1, z: p.z + sz * p.r * .1 };
   const dx = t.x - b.x, dz = t.z - b.z, len = Math.hypot(dx, dz);
   return { name, b, t, dx: dx / len, dz: dz / len, len };
 });
@@ -224,41 +257,45 @@ function nearLift(x, z, r) {
   }
   return false;
 }
-const KS = 70; // un tremplin possible tous les 70 m
-const kCache = new Map();
-function kickerAt(k) {
-  if (!kCache.has(k)) {
+// Tremplins : au plus un par case de 90 m, orienté dans le sens de la pente
+const KC = 90, kCache = new Map();
+function kickerAt(i, j) {
+  const key = i + ',' + j;
+  if (!kCache.has(key)) {
     let K = null;
-    if (k >= 1 && hash(k, 911) >= .3) { K = { x: (hash(k, 57) - .5) * 64, z: k * KS + 35 }; if (K.z > ZMAX - 40 || nearLift(center(K.z) + K.x, K.z, 12)) K = null; }
-    kCache.set(k, K);
+    if (hash(i * 7 + 3, j * 13 + 5) < .42) {
+      const x = (i + .2 + .6 * hash(i, j + 77)) * KC, z = (j + .2 + .6 * hash(i + 55, j)) * KC, y = H0(x, z);
+      const gx = (H0(x + 2, z) - H0(x - 2, z)) / 4, gz = (H0(x, z + 2) - H0(x, z - 2)) / 4, g = Math.hypot(gx, gz);
+      if (g > .16 && g < .7 && y > SEA + 4 && y < 330 && iceAt(x, z) < .1 && !nearLift(x, z, 14)) K = { x, z, dx: -gx / g, dz: -gz / g };
+    }
+    kCache.set(key, K);
   }
-  return kCache.get(k);
+  return kCache.get(key);
 }
-function kick(xc, z) {
-  const K = kickerAt(Math.floor(z / KS)); if (!K) return 0;
-  const dz = z - K.z; if (dz < -11 || dz > 0) return 0;
-  const dx = Math.abs(xc - K.x); if (dx > 6) return 0;
-  const t = (dz + 11) / 11;
-  return 2.6 * t * t * (1 - sm((dx - 3.5) / 2.5));
+function kick(x, z) {
+  const K = kickerAt(Math.floor(x / KC), Math.floor(z / KC)); if (!K) return 0;
+  const px = x - K.x, pz = z - K.z, along = px * K.dx + pz * K.dz;
+  if (along < -11 || along > 0) return 0;
+  const lat = Math.abs(-px * K.dz + pz * K.dx); if (lat > 6) return 0;
+  const t = (along + 11) / 11;
+  return 2.6 * t * t * (1 - sm((lat - 3.5) / 2.5));
 }
-function H(x, z) {
-  const xc = x - center(z), ax = Math.abs(xc);
-  let y = slopeY(z) + fbm(x * .006, z * .006, 4) * 20 + vn(x * .07, z * .07) * 1.1 + vn(x * .19 + 40, z * .19) * .3;
-  const w = sm((ax - 38) / 130);
-  y += w * w * (70 + ridge(x * .009, z * .009) * 190);
-  y += sm((ax - 140) / 260) * ridge(x * .004 + 5, z * .004) * 420; // grands sommets autour de la station
-  return y + kick(xc, z);
-}
+const H = (x, z) => H0(x, z) + kick(x, z);
+const downhill = (x, z) => Math.atan2(-(H(x + 2, z) - H(x - 2, z)), -(H(x, z + 2) - H(x, z - 2)));
 // 0 damée, 1 poudreuse, 2 glace
 function snowAt(x, z) {
-  const xc = Math.abs(x - center(z));
-  const n = vn(x * .013 + 300, z * .013 - 200) + (xc > 28 ? .35 : 0);
-  return n > .32 ? 1 : n < -.42 ? 2 : 0;
+  if (iceAt(x, z) > .5) return 2;
+  const n = vn(x * .013 + 300, z * .013 - 200) + (H0(x, z) > 150 ? .3 : 0);
+  return n > .32 ? 1 : 0;
+}
+function forestAt(x, z, y) {
+  if (y < SEA + 3 || y > 300) return 0;
+  return clamp((vn(x * .018 + 77, z * .018) + .2) * 1.4, 0, 1) * (1 - sm((y - 200) / 90)) * (1 - sm(iceAt(x, z) * 4));
 }
 const SNOW = [
   { name: 'Damée',     mu: .035, lin: 0,   grip: 7,   carry: .6,  sink: 0,   spray: .7,  w: .13, col: [.6, .7, .83] },
   { name: 'Poudreuse', mu: .05,  lin: .07, grip: 5,   carry: .5,  sink: .28, spray: 2.4, w: .3,  col: [.52, .63, .78] },
-  { name: 'Glace',     mu: .012, lin: 0,   grip: 1.6, carry: .75, sink: 0,   spray: .25, w: .08, col: [.68, .78, .9] },
+  { name: 'Glace',     mu: .012, lin: 0,   grip: 1.6, carry: .75, sink: 0,   spray: .25, w: .08, col: [.55, .72, .88] },
 ];
 const DRAG = .0032;
 
@@ -307,30 +344,46 @@ scene.add(sun, sun.target);
 const lin = h => new THREE.Color(h).convertSRGBToLinear();
 const mat = (c, o = {}) => new THREE.MeshStandardMaterial({ color: c, roughness: .75, ...o });
 
-// ---------- Morceaux de montagne générés à la volée ----------
-const L = 160, NZ = 80, DZ = L / NZ, NX = 150;
-const XO = []; for (let i = 0; i <= NX; i++) { const u = i / NX * 2 - 1; XO.push(110 * u + 220 * u * u * u); }
-const IDX = []; for (let j = 0; j < NZ; j++) for (let i = 0; i < NX; i++) { const a = j * (NX + 1) + i, b = a + 1, c = a + NX + 1, d = c + 1; IDX.push(a, c, b, b, c, d); }
+// ---------- Morceaux de terrain générés à la volée, sur une grille ----------
+const L = 160, N = 80, D = L / N, C = N + 3;
+const IDX = []; for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) { const a = j * (N + 1) + i, b = a + 1, c = a + N + 1, d = c + 1; IDX.push(a, c, b, b, c, d); }
 const terrainMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .88, metalness: 0 });
-// Neige : paillettes qui scintillent selon le point de vue, ombres bleutées
+// Neige : paillettes, ombres bleutées, reflet froid. Glace : fissures et reflet du ciel.
 terrainMat.onBeforeCompile = sh => {
-  sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vW;varying vec3 vNW;')
-    .replace('#include <begin_vertex>', '#include <begin_vertex>\nvW=(modelMatrix*vec4(position,1.)).xyz;vNW=normalize(mat3(modelMatrix)*normal);');
-  sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vW;varying vec3 vNW;')
+  sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute float ice;varying float vIce;varying vec3 vW;varying vec3 vNW;')
+    .replace('#include <begin_vertex>', '#include <begin_vertex>\nvIce=ice;vW=(modelMatrix*vec4(position,1.)).xyz;vNW=normalize(mat3(modelMatrix)*normal);');
+  sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying float vIce;varying vec3 vW;varying vec3 vNW;')
     .replace('#include <tonemapping_fragment>', `
       vec3 V=normalize(cameraPosition-vW);
+      float dist=length(cameraPosition-vW);
       float cellH=fract(sin(dot(floor(vW.xz*4.),vec2(12.9898,78.233)))*43758.5453);
       float tw=fract(cellH*31.7+dot(V,vec3(23.,41.,17.)));
-      float snowy=smoothstep(.6,.85,vNW.y);
-      float fade=1.-smoothstep(25.,80.,length(cameraPosition-vW));
+      float snowy=smoothstep(.6,.85,vNW.y)*(1.-vIce);
+      float fade=1.-smoothstep(25.,80.,dist);
       gl_FragColor.rgb+=vec3(1.,.97,.9)*step(.982,cellH)*smoothstep(.82,1.,tw)*snowy*fade*1.6;
       float lum=dot(gl_FragColor.rgb,vec3(.299,.587,.114));
       gl_FragColor.rgb=mix(gl_FragColor.rgb,gl_FragColor.rgb*vec3(.8,.9,1.12),smoothstep(.75,.25,lum)*snowy);
       float fr=pow(1.-max(dot(V,normalize(vNW)),0.),4.);
       gl_FragColor.rgb+=vec3(.55,.7,.9)*fr*.25;
+      if(vIce>.01){
+        vec2 q=vW.xz*.11, ip=floor(q), fp=fract(q); float d1=8., d2=8.;
+        for(int j=-1;j<=1;j++) for(int i=-1;i<=1;i++){
+          vec2 g=vec2(float(i),float(j)), cc=ip+g;
+          vec2 o=fract(sin(vec2(dot(cc,vec2(127.1,311.7)),dot(cc,vec2(269.5,183.3))))*43758.5453);
+          float d=length(g+o-fp); if(d<d1){d2=d1;d1=d;}else if(d<d2)d2=d;
+        }
+        float crack=(1.-smoothstep(0.,.05,d2-d1))*(1.-smoothstep(50.,160.,dist));
+        float depth=smoothstep(.0,.5,d1);
+        vec3 iceC=mix(vec3(.36,.6,.84),vec3(.7,.86,.97),depth*.6+fr*2.);
+        vec3 R=reflect(-V,vec3(0.,1.,0.));
+        float glint=pow(max(dot(R,normalize(vec3(-.7,.55,-.2))),0.),60.);
+        vec3 ic=iceC*(.7+.4*lum)+vec3(1.,.95,.85)*glint*.8;
+        ic=mix(ic,vec3(.93,.97,1.),crack*.6);
+        gl_FragColor.rgb=mix(gl_FragColor.rgb,ic,vIce);
+      }
       #include <tonemapping_fragment>`);
 };
-const C_SNOW = [lin(0xeef3f9), lin(0xffffff), lin(0xcfe2f2)], C_ROCK = lin(0x8a929e), C_KICK = lin(0xdbe8f7);
+const C_SNOW = [lin(0xeef3f9), lin(0xffffff), lin(0xa9cde9)], C_ROCK = lin(0x7f8896), C_KICK = lin(0xdbe8f7), C_SHORE = lin(0xbfdcf0);
 
 const geoTreeA = new THREE.ConeGeometry(2.3, 5, 7).translate(0, 3.1, 0);
 const geoTreeB = new THREE.ConeGeometry(1.6, 3.8, 7).translate(0, 5.5, 0);
@@ -348,86 +401,87 @@ function instanced(geo, m, list, fn) {
   list.forEach((t, i) => { fn(o, t); o.updateMatrix(); im.setMatrixAt(i, o.matrix); });
   return im;
 }
-
-function buildChunk(k) {
-  const z0 = k * L, cols = NX + 1, rows = NZ + 3, P = new Float32Array(rows * cols * 3);
-  for (let j = 0; j < rows; j++) {
-    const z = z0 + (j - 1) * DZ, c = center(z);
-    for (let i = 0; i < cols; i++) { const x = c + XO[i], o = (j * cols + i) * 3; P[o] = x; P[o + 1] = H(x, z); P[o + 2] = z; }
-  }
-  const n = (NZ + 1) * cols, pos = new Float32Array(n * 3), nor = new Float32Array(n * 3), col = new Float32Array(n * 3);
-  for (let j = 1; j <= NZ + 1; j++) for (let i = 0; i < cols; i++) {
-    const o = (j * cols + i) * 3, q = ((j - 1) * cols + i) * 3;
-    pos[q] = P[o]; pos[q + 1] = P[o + 1]; pos[q + 2] = P[o + 2];
-    const a = (j * cols + Math.max(i - 1, 0)) * 3, b = (j * cols + Math.min(i + 1, cols - 1)) * 3, c = ((j - 1) * cols + i) * 3, d = ((j + 1) * cols + i) * 3;
-    const ux = P[b] - P[a], uy = P[b + 1] - P[a + 1], uz = P[b + 2] - P[a + 2], vx = P[d] - P[c], vy = P[d + 1] - P[c + 1], vz = P[d + 2] - P[c + 2];
-    let nx = vy * uz - vz * uy, ny = vz * ux - vx * uz, nz = vx * uy - vy * ux; const l = Math.hypot(nx, ny, nz);
-    nor[q] = nx / l; nor[q + 1] = ny / l; nor[q + 2] = nz / l;
-    const x = P[o], z = P[o + 2], xc = x - center(z);
-    const base = kick(xc, z) > .03 ? C_KICK : C_SNOW[snowAt(x, z)];
-    const rock = 1 - sm((ny / l - .6) / .14), v = 1 + vn(x * .35, z * .35) * .035;
-    col[q] = (base.r + (C_ROCK.r - base.r) * rock) * v;
-    col[q + 1] = (base.g + (C_ROCK.g - base.g) * rock) * v;
-    col[q + 2] = (base.b + (C_ROCK.b - base.b) * rock) * v;
+// couleur d'un point du terrain (partagée avec le plan des pistes)
+function groundColor(x, z, y, ny, out) {
+  const ice = iceAt(x, z);
+  let base = kick(x, z) > .03 ? C_KICK : C_SNOW[snowAt(x, z)];
+  if (y < SEA + 2.2 && ice < .3) base = C_SHORE;
+  const rock = 1 - sm((ny - .62) / .14), v = 1 + vn(x * .35, z * .35) * .035;
+  out.r = (base.r + (C_ROCK.r - base.r) * rock) * v; out.g = (base.g + (C_ROCK.g - base.g) * rock) * v; out.b = (base.b + (C_ROCK.b - base.b) * rock) * v;
+  return ice;
+}
+const tmpC = new THREE.Color();
+function buildChunk(kx, kz) {
+  const x0 = kx * L, z0 = kz * L, P = new Float32Array(C * C);
+  let top = -1e9;
+  for (let j = 0; j < C; j++) for (let i = 0; i < C; i++) { const y = H(x0 + (i - 1) * D, z0 + (j - 1) * D); P[j * C + i] = y; top = Math.max(top, y); }
+  const grp = new THREE.Group(), obstacles = [];
+  if (top < SEA - 4) { scene.add(grp); return { grp, geo: null, obstacles }; } // pleine mer
+  const n = (N + 1) * (N + 1), pos = new Float32Array(n * 3), nor = new Float32Array(n * 3), col = new Float32Array(n * 3), iceA = new Float32Array(n);
+  for (let j = 0; j <= N; j++) for (let i = 0; i <= N; i++) {
+    const q = j * (N + 1) + i, x = x0 + i * D, z = z0 + j * D, y = P[(j + 1) * C + i + 1];
+    const hx = (P[(j + 1) * C + i + 2] - P[(j + 1) * C + i]) / (2 * D), hz = (P[(j + 2) * C + i + 1] - P[j * C + i + 1]) / (2 * D), l = Math.hypot(hx, 1, hz);
+    pos[q * 3] = x; pos[q * 3 + 1] = y; pos[q * 3 + 2] = z;
+    nor[q * 3] = -hx / l; nor[q * 3 + 1] = 1 / l; nor[q * 3 + 2] = -hz / l;
+    iceA[q] = sm((groundColor(x, z, y, 1 / l, tmpC) - .35) / .3);
+    col[q * 3] = tmpC.r; col[q * 3 + 1] = tmpC.g; col[q * 3 + 2] = tmpC.b;
   }
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
   geo.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
   geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  geo.setAttribute('ice', new THREE.BufferAttribute(iceA, 1));
   geo.setIndex(IDX);
-  const mesh = new THREE.Mesh(geo, terrainMat); mesh.receiveShadow = true;
+  const mesh = new THREE.Mesh(geo, terrainMat); mesh.receiveShadow = true; grp.add(mesh);
 
-  // Sapins et rochers : positions déterministes
+  // Sapins, rochers, tremplins : positions déterministes
+  const nearKick = (x, z) => { for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) { const K = kickerAt(Math.floor(x / KC) + a, Math.floor(z / KC) + b); if (K && Math.hypot(x - K.x, z - K.z) < 26) return true; } return false; };
   const trees = [], rocks = [], poles = [];
-  for (let zz = z0; zz < z0 + L; zz += 5.5) for (let xo = -170; xo <= 170; xo += 5.5) {
-    const hi = Math.floor(xo * 10) + 7000, hz = Math.floor(zz * 10);
-    const z = zz + (hash(hi, hz + 1) - .5) * 4, cz = center(z), x = cz + xo + (hash(hi + 1, hz) - .5) * 4;
-    const ax = Math.abs(xo);
-    if (z < 70 && ax < 34) continue;
-    if (nearLift(x, z, 8)) continue;
-    const d = vn(x * .025 + 77, z * .025) * .6 + sm((ax - 22) / 50) * .9 - .38;
-    if (hash(hi, hz) > d) continue;
-    const gx = (H(x + 1, z) - H(x - 1, z)) / 2, gz = (H(x, z + 1) - H(x, z - 1)) / 2;
-    if (gx * gx + gz * gz > 1.1) continue;
-    const K = kickerAt(Math.floor(z / KS));
-    if (K && Math.abs(z - K.z + 5) < 24 && Math.abs(x - cz - K.x) < 12) continue;
+  for (let gz = 0; gz < L; gz += 5.5) for (let gx = 0; gx < L; gx += 5.5) {
+    const hi = Math.floor((x0 + gx) * 10), hz = Math.floor((z0 + gz) * 10);
+    const x = x0 + gx + (hash(hi + 1, hz) - .5) * 4, z = z0 + gz + (hash(hi, hz + 1) - .5) * 4, y = H(x, z);
+    if (hash(hi, hz) > forestAt(x, z, y) * .85) continue;
+    const sx = (H(x + 1, z) - H(x - 1, z)) / 2, sz = (H(x, z + 1) - H(x, z - 1)) / 2;
+    if (sx * sx + sz * sz > 1.1 || nearLift(x, z, 8) || nearKick(x, z)) continue;
     const s = .7 + hash(hi + 3, hz) * .75;
-    trees.push({ x, z, y: H(x, z), s, r: s * .95, h: s * 7, rot: hash(hi, hz + 9) * 6.3 });
+    trees.push({ x, z, y, s, r: s * .95, h: s * 7, rot: hash(hi, hz + 9) * 6.3 });
   }
-  for (let i = 0; i < 26; i++) {
-    const z = z0 + hash(k * 31 + i, 4242) * L, xo = (hash(k * 31 + i, 77) - .5) * 100, x = center(z) + xo;
-    if (z < 80 || hash(i, k * 7) < .45 || nearLift(x, z, 8)) continue;
-    const K = kickerAt(Math.floor(z / KS));
-    if (K && Math.abs(z - K.z + 5) < 24 && Math.abs(xo - K.x) < 12) continue;
-    const s = .7 + hash(i, k) * 1.4;
-    rocks.push({ x, z, y: H(x, z), s, r: s * .95, h: s * 1.1, rot: hash(k, i) * 6.3 });
+  for (let i = 0; i < 40; i++) {
+    const x = x0 + hash(kx * 31 + i, kz * 17 + 4242) * L, z = z0 + hash(kx * 31 + i, kz * 17 + 77) * L, y = H(x, z);
+    const sx = (H(x + 1.5, z) - H(x - 1.5, z)) / 3, sz = (H(x, z + 1.5) - H(x, z - 1.5)) / 3, g = Math.hypot(sx, sz);
+    if (y < SEA + 3 || g < .45 || hash(i, kx * 7 + kz) < .4 || nearLift(x, z, 8) || nearKick(x, z)) continue;
+    const s = .8 + hash(i, kx + kz * 3) * 1.6;
+    rocks.push({ x, z, y, s, r: s * .95, h: s * 1.1, rot: hash(kx, i) * 6.3 });
   }
-  for (let kk = Math.floor(z0 / KS); kk <= Math.floor((z0 + L) / KS); kk++) {
-    const K = kickerAt(kk); if (!K || K.z < z0 || K.z >= z0 + L) continue;
-    for (const sx of [-4.2, 4.2]) { const x = center(K.z) + K.x + sx; poles.push({ x, z: K.z, y: H(x, K.z) }); }
+  for (let i = Math.floor(x0 / KC); i <= Math.floor((x0 + L) / KC); i++) for (let j = Math.floor(z0 / KC); j <= Math.floor((z0 + L) / KC); j++) {
+    const K = kickerAt(i, j); if (!K || K.x < x0 || K.x >= x0 + L || K.z < z0 || K.z >= z0 + L) continue;
+    for (const s of [-4.2, 4.2]) { const x = K.x + K.dz * s, z = K.z - K.dx * s; poles.push({ x, z, y: H(x, z), rot: Math.atan2(K.dx, K.dz) + Math.PI / 2 }); }
   }
-  const grp = new THREE.Group(); grp.add(mesh);
   const place = (o, t) => { o.position.set(t.x, t.y - .3, t.z); o.rotation.set(0, t.rot, 0); o.scale.setScalar(t.s); };
   if (trees.length) grp.add(instanced(geoTreeA, mTreeA, trees, place), instanced(geoTreeB, mTreeB, trees, place), instanced(geoTreeC, mCap, trees, place));
   if (rocks.length) grp.add(instanced(geoRock, mRock, rocks, (o, t) => { o.position.set(t.x, t.y + .2 * t.s, t.z); o.rotation.set(t.rot, t.rot * 2, 0); o.scale.set(t.s * 1.3, t.s, t.s * 1.1); }));
   if (poles.length) {
-    const pp = (o, t) => { o.position.set(t.x, t.y - .1, t.z); o.rotation.set(0, 0, 0); o.scale.setScalar(1); };
+    const pp = (o, t) => { o.position.set(t.x, t.y - .1, t.z); o.rotation.set(0, t.rot, 0); o.scale.setScalar(1); };
     grp.add(instanced(geoPole, mOrange, poles, pp), instanced(geoFlag, mOrange, poles, pp));
   }
   scene.add(grp);
-  return { k, grp, geo, obstacles: trees.concat(rocks) };
+  return { grp, geo, obstacles: trees.concat(rocks) };
 }
 const chunks = new Map();
-function updateChunks(z, all) {
-  const kc = Math.floor(z / L), want = [];
-  for (let k = Math.max(kc - 1, -1); k <= Math.min(kc + 3, Math.ceil((ZMAX + 420) / L)); k++) want.push(k);
-  for (const [k, c] of chunks) if (!want.includes(k)) { scene.remove(c.grp); c.geo.dispose(); chunks.delete(k); }
-  for (const k of want) if (!chunks.has(k)) { chunks.set(k, buildChunk(k)); if (!all) break; } // un par image pour lisser
+function updateChunks(x, z, all) {
+  const cx = Math.floor(x / L), cz = Math.floor(z / L), want = [];
+  for (let a = -3; a <= 3; a++) for (let b = -3; b <= 3; b++) {
+    const kx = cx + a, kz = cz + b;
+    if (Math.hypot((kx + .5) * L - x, (kz + .5) * L - z) < 430) want.push(kx + ',' + kz);
+  }
+  want.sort((p, q) => { const [a, b] = p.split(',').map(Number), [c, d] = q.split(',').map(Number); return Math.hypot(a - cx, b - cz) - Math.hypot(c - cx, d - cz); });
+  for (const [k, c] of chunks) if (!want.includes(k)) { scene.remove(c.grp); if (c.geo) c.geo.dispose(); chunks.delete(k); }
+  for (const k of want) if (!chunks.has(k)) { const [a, b] = k.split(',').map(Number); chunks.set(k, buildChunk(a, b)); if (!all) break; } // un par image pour lisser
 }
 function hitObstacle(x, z, y) {
-  const kc = Math.floor(z / L);
-  for (let k = kc - 1; k <= kc + 1; k++) {
-    const c = chunks.get(k); if (!c) continue;
+  const cx = Math.floor(x / L), cz = Math.floor(z / L);
+  for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) {
+    const c = chunks.get((cx + a) + ',' + (cz + b)); if (!c) continue;
     for (const t of c.obstacles) {
       const dx = t.x - x, dz = t.z - z, r = t.r + .35;
       if (dx * dx + dz * dz < r * r && y - t.y < t.h) return true;
@@ -435,6 +489,31 @@ function hitObstacle(x, z, y) {
   }
   return false;
 }
+
+// ---------- Mer : vagues, reflets, icebergs ----------
+const water = new THREE.Mesh(new THREE.PlaneGeometry(4000, 4000, 1, 1).rotateX(-Math.PI / 2), new THREE.ShaderMaterial({
+  toneMapped: false,
+  uniforms: { t: { value: 0 }, fogC: { value: new THREE.Color(0xd8e8f5) }, fn: { value: 170 }, ff: { value: 560 }, sunD: { value: new THREE.Vector3(-.7, .55, -.2).normalize() } },
+  vertexShader: 'varying vec3 vW;void main(){vW=(modelMatrix*vec4(position,1.)).xyz;gl_Position=projectionMatrix*viewMatrix*vec4(vW,1.);}',
+  fragmentShader: `uniform float t,fn,ff;uniform vec3 fogC,sunD;varying vec3 vW;
+    void main(){vec2 p=vW.xz;
+      float a=sin(p.x*.08+t*1.1+sin(p.y*.05)*2.),b=sin(p.y*.11-t*.9+sin(p.x*.07)*1.5),c=sin((p.x+p.y)*.23+t*1.7),e=sin((p.x-p.y)*.37-t*2.3);
+      vec3 n=normalize(vec3(a*.1+c*.05+e*.03,1.,b*.1+c*.05-e*.03));
+      vec3 V=normalize(cameraPosition-vW);float fr=pow(1.-max(dot(n,V),0.),3.);
+      vec3 col=mix(vec3(.05,.2,.45),vec3(.55,.76,.95),.12+.7*fr);
+      vec3 R=reflect(-V,n);col+=vec3(1.,.92,.78)*pow(max(dot(R,sunD),0.),140.)*1.6;
+      col+=vec3(.9,.95,1.)*smoothstep(.93,1.,c*e)*.15;
+      col=mix(col,fogC,smoothstep(fn,ff,length(cameraPosition-vW)));
+      gl_FragColor=vec4(col,1.);}`,
+}));
+water.position.y = SEA; water.renderOrder = -0.5; scene.add(water);
+const bergs = [];
+for (let x = -1700; x <= 1700; x += 40) for (let z = -1250; z <= 1250; z += 40) {
+  const m = landMask(x, z);
+  if (m < -.02 && m > -.16 && hash(x, z) < .22) bergs.push({ x: x + (hash(z, x) - .5) * 30, z: z + (hash(x + 1, z) - .5) * 30, s: 3 + hash(x, z + 9) * 9, rot: hash(z, x + 3) * 6.3 });
+}
+const bergMesh = instanced(new THREE.DodecahedronGeometry(1, 0), mat(0xe8f4ff, { flatShading: true, roughness: .3 }), bergs, (o, t) => { o.position.set(t.x, SEA + t.s * .15, t.z); o.rotation.set(t.rot * .2, t.rot, 0); o.scale.set(t.s * 1.4, t.s * .9, t.s * 1.1); });
+bergMesh.castShadow = false; scene.add(bergMesh);
 
 // ---------- Skieur ----------
 function makeSkier(color) {
@@ -576,18 +655,17 @@ const myHang = new THREE.Mesh(geoHang, mSteel), myT = new THREE.Mesh(geoT, mStee
 myHang.visible = myT.visible = false; scene.add(myHang, myT);
 
 // Points de téléportation
-const TPS = [{ name: 'Sommet', z: 20, x: center(20) }]
-  .concat(LIFTS.filter(l => l.t.z > 100).map(l => ({ name: l.name + ' (haut)', x: l.t.x + l.dx * 6 - l.dz * 6, z: l.t.z + l.dz * 6 + l.dx * 6 })))
-  .concat([{ name: 'Village', z: ZMAX + 70, x: center(ZMAX + 70) }]);
+const TPS = LIFTS.filter(l => l.name !== 'Pic Nord').map(l => ({ name: l.name, x: l.t.x - l.dx * 45 + l.dz * 8, z: l.t.z - l.dz * 45 - l.dx * 8 }))
+  .concat(LAKES.slice(0, 2).map((l, i) => ({ name: i ? 'Lac des Brumes' : 'Lac Gelé', x: l.x, z: l.z })));
 
 const S = {};
 function resetRun() {
-  const z = 20, x = center(z);
-  Object.assign(S, { x, z, y: H(x, z), vx: 0, vy: 0, vz: 5, h: 0, turn: 0, air: false, spin: 0, airT: 0, tricks: 0, maxZ: z, runZ0: z, crashT: 0, brk: false, last: { x, z }, snow: 0, ride: null, rs: 0, cdx: 0, cdz: 1 });
+  const { x, z } = TPS[0];
+  Object.assign(S, { x, z, y: H(x, z), vx: 0, vy: 0, vz: 0, h: downhill(x, z), turn: 0, air: false, spin: 0, airT: 0, tricks: 0, dist: 0, crashT: 0, brk: false, last: { x, z }, snow: 0, ride: null, rs: 0, cdx: 0, cdz: 1 });
   trails.forEach(t => { t.pts.length = 0; t.dirty = true; });
   me.g.rotation.set(0, 0, 0);
 }
-function startRun() { S.runZ0 = S.maxZ = S.z; S.tricks = 0; }
+function startRun() { S.dist = 0; S.tricks = 0; }
 
 // ---------- Commandes ----------
 const keys = { l: false, r: false, b: false, jump: false };
@@ -709,7 +787,7 @@ function step(dt) {
   let dh = ((keys.l ? 1 : 0) - (keys.r ? 1 : 0)) * rate * dt;
   if (held && !keys.l && !keys.r) {
     if (S.air) dh = Math.abs(ptrN) > .25 ? -Math.sign(ptrN) * rate * dt : 0;
-    else dh = clamp(wrap(-ptrN * 1.5 - S.h), -rate * dt, rate * dt);
+    else dh = clamp(wrap(camYaw - ptrN * 1.5 - S.h), -rate * dt, rate * dt);
   }
   S.h = wrap(S.h + dh); S.turn = dh / dt;
   const dx = Math.sin(S.h), dz = Math.cos(S.h);
@@ -750,14 +828,14 @@ function step(dt) {
     S.vy -= G * dt; S.y += S.vy * dt;
     if (S.y <= yt) land(nx, nz, yt);
   }
+  if (!S.air) S.dist += Math.hypot(nx - S.x, nz - S.z);
   S.x = nx; S.z = nz;
   S.snow = snowAt(S.x, S.z);
-  S.maxZ = Math.max(S.maxZ, S.z);
 
   if (!S.air && Math.hypot(S.x - S.last.x, S.z - S.last.z) > .4) { pushTrail(S.brk); S.brk = false; S.last = { x: S.x, z: S.z }; }
   if (hitObstacle(S.x, S.z, S.y)) return crash('Sapin !');
   if (!S.air) for (const l of LIFTS) if (Math.hypot(S.x - l.b.x, S.z - l.b.z) < 4.5) return board(l);
-  if (S.z > ZMAX + 10 && S.maxZ - S.runZ0 > 150) endRun('Arrivée au village');
+  if (S.y < SEA + .3) return crash('Plouf !');
 }
 function board(l) {
   endRun('Fin de descente');
@@ -772,7 +850,7 @@ function rideStep(dt) {
   S.snow = snowAt(S.x, S.z);
   if (Math.hypot(S.x - S.last.x, S.z - S.last.z) > .4) { pushTrail(S.brk); S.brk = false; S.last = { x: S.x, z: S.z }; }
   if (keys.jump || S.rs >= l.len) {
-    if (S.rs >= l.len) { S.x = l.t.x + l.dx * 4; S.z = l.t.z + l.dz * 4; S.y = H(S.x, S.z); S.h = 0; }
+    if (S.rs >= l.len) { S.x = l.t.x + l.dx * 4; S.z = l.t.z + l.dz * 4; S.y = H(S.x, S.z); S.h = downhill(S.x, S.z); }
     keys.jump = false; S.ride = null; S.brk = true; startRun();
   }
 }
@@ -803,9 +881,9 @@ function crash(msg) {
 }
 function standUp() {
   // on recule hors de l'obstacle et on repart
-  for (let i = 0; i < 8 && hitObstacle(S.x, S.z, S.y); i++) { S.x -= S.cdx * 1.5; S.z -= S.cdz * 1.5; }
+  for (let i = 0; i < 40 && (hitObstacle(S.x, S.z, S.y) || H(S.x, S.z) < SEA + 1.5); i++) { S.x -= S.cdx * 1.5; S.z -= S.cdz * 1.5; S.y = H(S.x, S.z); }
   S.x -= S.cdx; S.z -= S.cdz; S.y = H(S.x, S.z);
-  S.vx = S.vz = S.vy = 0; S.h = 0; S.brk = true;
+  S.vx = S.vz = S.vy = 0; S.h = downhill(S.x, S.z); S.brk = true;
   me.g.rotation.set(0, 0, 0);
   state = 'play'; startRun();
 }
@@ -849,6 +927,7 @@ function updateSkier(dt) {
     myT.position.set(pose.x, pose.gy, pose.z); myT.rotation.y = S.ride.rot;
   }
 }
+let camYaw = 0;
 function updateCamera(dt, t) {
   const sp = Math.hypot(S.vx, S.vz);
   let want, look;
@@ -857,25 +936,33 @@ function updateCamera(dt, t) {
     want = tmp.set(S.x + Math.sin(a) * 70, S.y + 150, S.z - 40 + Math.cos(a) * 70);
     look = new THREE.Vector3(S.x, S.y - 25, S.z + 90);
   } else {
-    want = tmp.set(S.x, S.y + 27 + sp * .35, S.z - 21 - sp * .3);
-    look = new THREE.Vector3(S.x + S.vx * .35, S.y, S.z + 11 + S.vz * .35);
+    // la caméra se place derrière le skieur, dans le sens où il glisse
+    const wantYaw = sp > 3 && !S.ride ? Math.atan2(S.vx, S.vz) : S.ride ? Math.atan2(S.ride.dx, S.ride.dz) : S.h;
+    camYaw = wrap(camYaw + wrap(wantYaw - camYaw) * (1 - Math.exp(-1.4 * dt)));
+    const sy = Math.sin(camYaw), cy = Math.cos(camYaw), back = 15 + sp * .25;
+    const cx = S.x - sy * back, cz = S.z - cy * back;
+    // jamais sous le relief : la caméra passe au-dessus d'une pente qui monte derrière le skieur
+    want = tmp.set(cx, Math.max(S.y + 32 + sp * .35, H(cx, cz) + 14), cz);
+    look = new THREE.Vector3(S.x + sy * 11 + S.vx * .35, S.y, S.z + cy * 11 + S.vz * .35);
   }
   const k = 1 - Math.exp(-(state === 'menu' ? 1.2 : 3.2) * dt);
   cam.position.lerp(want, k); camLook.lerp(look, k); cam.lookAt(camLook);
   sun.position.set(S.x - 75, S.y + 60, S.z - 20); sun.target.position.set(S.x, S.y, S.z + 10);
   sky.position.copy(cam.position);
+  water.position.set(Math.round(S.x / 50) * 50, SEA, Math.round(S.z / 50) * 50);
+  water.material.uniforms.t.value = t / 1000;
 }
 
 // ---------- HUD ----------
 let toastT = 0;
 function toast(a, b) { const el = $('toast'); el.textContent = a; const s = document.createElement('span'); s.textContent = b; el.append(s); el.classList.add('on'); toastT = 1.3; }
-const score = () => Math.round(Math.max(0, S.maxZ - S.runZ0) + S.tricks);
+const score = () => Math.round(S.dist * .5 + S.tricks);
 function endRun(msg) {
   const sc = score();
   if (sc > 20) {
     toast(msg, sc + ' pts');
     if (sc > best) { best = sc; try { localStorage.setItem('hp-best', best); } catch (e) {} }
-    online.submit?.(sc, Math.round(S.maxZ - S.runZ0), S.tricks);
+    online.submit?.(sc, Math.round(S.dist), S.tricks);
   }
   startRun();
 }
@@ -900,7 +987,7 @@ function showScreen(id) {
   $('plist').style.display = net && (playing || id === 'pause') ? 'grid' : 'none';
 }
 function start() {
-  resetRun(); updateChunks(S.z, true);
+  resetRun(); updateChunks(S.x, S.z, true); camYaw = S.h;
   state = 'play'; showScreen(null); cv.focus();
 }
 function pause() { state = 'pause'; keys.l = keys.r = keys.b = false; held = 0; showScreen('pause'); $('resume').focus(); }
@@ -913,28 +1000,23 @@ $('quit').addEventListener('click', toMenu);
 $('mapBtn').addEventListener('click', () => openMap());
 $('mapClose').addEventListener('click', () => closeMap());
 
-// ---------- Plan des pistes : la montagne vue depuis le village, comme un plan de station ----------
+// ---------- Plan des pistes : toute l'île vue du ciel ----------
 let mapR = null, mapScene = null, mapCam = null, mapW = 0, mapH = 0;
 function buildMapScene() {
   mapScene = new THREE.Scene();
-  mapScene.background = scene.background;
-  mapScene.add(new THREE.HemisphereLight(0xcfe4ff, 0x7d8aa0, .75));
-  const sunM = new THREE.DirectionalLight(0xfff0dd, 1.2); sunM.position.set(-700, 800, 600); mapScene.add(sunM);
-  const XR = 650, Z0 = -700, Z1 = ZMAX + 320, cols = 150, rows = 230;
+  mapScene.background = new THREE.Color(0x173f86);
+  mapScene.add(new THREE.HemisphereLight(0xd7e8ff, 0x5a6c90, .7));
+  const sunM = new THREE.DirectionalLight(0xfff0dd, 1.15); sunM.position.set(-900, 900, -300); mapScene.add(sunM);
+  const X0 = -1600, X1 = 1600, Z0 = -1120, Z1 = 1120, cols = 230, rows = 160, dx = (X1 - X0) / cols, dz = (Z1 - Z0) / rows;
   const pos = [], col = [], idx = [], trees = [];
-  const rock = lin(0x8a929e), forest = lin(0x2f6a50);
-  for (let j = 0; j <= rows; j++) {
-    const z = Z0 + (Z1 - Z0) * j / rows, cz = center(z);
-    for (let i = 0; i <= cols; i++) {
-      const xc = -XR + 2 * XR * i / cols, x = cz + xc, y = H(x, z);
-      pos.push(x, y, z);
-      const e = 4, hx = (H(x + e, z) - y) / e, hz = (H(x, z + e) - y) / e, ny = 1 / Math.hypot(hx, 1, hz);
-      const r = (1 - sm((ny - .42) / .14)) * .8, fd = vn(x * .025 + 77, z * .025) * .6 + sm((Math.abs(xc) - 22) / 50) * .9 - .38;
-      const f = r < .5 && z > -60 && !nearLift(x, z, 10) ? sm((fd - .1) / .3) : 0;
-      const c = C_SNOW[snowAt(x, z)].clone().lerp(rock, r).lerp(forest, f * .45);
-      col.push(c.r, c.g, c.b);
-      if (f > .45 && hash(i * 3 + 1, j * 7) < .8) trees.push({ x: x + (hash(i, j) - .5) * 4, y, z: z + (hash(j, i) - .5) * 8, s: .7 + hash(i + 9, j) * .6 });
-    }
+  for (let j = 0; j <= rows; j++) for (let i = 0; i <= cols; i++) {
+    const x = X0 + i * dx, z = Z0 + j * dz, y = H(x, z);
+    pos.push(x, y, z);
+    const hx = (H(x + 6, z) - y) / 6, hz = (H(x, z + 6) - y) / 6;
+    groundColor(x, z, y, 1 / Math.hypot(hx, 1, hz), tmpC);
+    col.push(tmpC.r, tmpC.g, tmpC.b);
+    const f = forestAt(x, z, y);
+    if (f > .45 && hash(i * 3 + 1, j * 7) < f) for (let k = 0; k < 3; k++) trees.push({ x: x + (hash(i + k, j) - .5) * dx, y, z: z + (hash(j, i + k) - .5) * dz, s: .7 + hash(i + 9, j + k) * .6 });
   }
   for (let j = 0; j < rows; j++) for (let i = 0; i < cols; i++) { const a = j * (cols + 1) + i, b = a + 1, c = a + cols + 1, d = c + 1; idx.push(a, c, b, b, c, d); }
   const geo = new THREE.BufferGeometry();
@@ -942,16 +1024,18 @@ function buildMapScene() {
   geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
   geo.setIndex(idx); geo.computeVertexNormals();
   mapScene.add(new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ vertexColors: true })));
-  const treeM = new THREE.MeshLambertMaterial({ color: 0x1d4a39 });
-  mapScene.add(instanced(new THREE.ConeGeometry(4.5, 14, 6).translate(0, 6, 0), treeM, trees, (o, t) => { o.position.set(t.x, t.y, t.z); o.rotation.set(0, 0, 0); o.scale.setScalar(t.s); }));
+  const sea = new THREE.Mesh(new THREE.PlaneGeometry(6000, 6000).rotateX(-Math.PI / 2), new THREE.MeshLambertMaterial({ color: 0x0a2c6e }));
+  sea.position.y = SEA + .5; mapScene.add(sea);
+  mapScene.add(instanced(new THREE.DodecahedronGeometry(1, 0), new THREE.MeshLambertMaterial({ color: 0xeaf5ff }), bergs, (o, t) => { o.position.set(t.x, SEA + t.s * .3, t.z); o.rotation.set(0, t.rot, 0); o.scale.set(t.s * 2, t.s * 1.4, t.s * 1.6); }));
+  mapScene.add(instanced(new THREE.ConeGeometry(5, 15, 6).translate(0, 6, 0), new THREE.MeshLambertMaterial({ color: 0x1d4a39 }), trees, (o, t) => { o.position.set(t.x, t.y, t.z); o.rotation.set(0, 0, 0); o.scale.setScalar(t.s); }));
   const liftM = new THREE.MeshLambertMaterial({ color: 0x1b2230 }), orange = new THREE.MeshLambertMaterial({ color: 0xff5a1f });
   for (const l of LIFTS) {
     const pts = l.py.map((y, i) => new THREE.Vector3(l.b.x + l.dx * i * l.step, y + 4, l.b.z + l.dz * i * l.step));
-    mapScene.add(new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), pts.length * 4, 2.6, 5), liftM));
-    for (const p of [l.b, l.t]) { const m = new THREE.Mesh(new THREE.BoxGeometry(16, 12, 16), orange); m.position.set(p.x, H(p.x, p.z) + 6, p.z); mapScene.add(m); }
+    mapScene.add(new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), pts.length * 4, 3.5, 5), liftM));
+    for (const p of [l.b, l.t]) { const m = new THREE.Mesh(new THREE.BoxGeometry(20, 14, 20), orange); m.position.set(p.x, H(p.x, p.z) + 7, p.z); mapScene.add(m); }
   }
-  for (let k = 1; k * KS < ZMAX; k++) { const K = kickerAt(k); if (K) { const x = center(K.z) + K.x, m = new THREE.Mesh(new THREE.BoxGeometry(12, 3, 7), orange); m.position.set(x, H(x, K.z) + 1.5, K.z); mapScene.add(m); } }
-  mapCam = new THREE.PerspectiveCamera(32, 1, 10, 9000);
+  for (let i = -18; i <= 18; i++) for (let j = -13; j <= 13; j++) { const K = kickerAt(i, j); if (K) { const m = new THREE.Mesh(new THREE.BoxGeometry(14, 4, 14), orange); m.position.set(K.x, H(K.x, K.z) + 2, K.z); mapScene.add(m); } }
+  mapCam = new THREE.PerspectiveCamera(36, 1, 10, 9000);
 }
 const mapV = new THREE.Vector3();
 const toMap = (x, z, y) => { mapV.set(x, y ?? H(x, z) + 8, z).project(mapCam); return { x: (mapV.x + 1) / 2 * mapW, y: (1 - mapV.y) / 2 * mapH }; };
@@ -959,14 +1043,11 @@ function drawMap() {
   if (!mapScene) buildMapScene();
   if (!mapR) { mapR = new THREE.WebGLRenderer({ canvas: $('mapCv'), antialias: true }); mapR.outputEncoding = THREE.sRGBEncoding; mapR.toneMapping = THREE.ACESFilmicToneMapping; }
   const card = $('mapWrap').parentElement.getBoundingClientRect();
-  mapW = Math.round(clamp(card.width - 32, 220, 640)); mapH = Math.round(clamp(innerHeight - 230, 240, mapW * 1.25));
+  mapW = Math.round(clamp(card.width - 32, 220, 960)); mapH = Math.round(clamp(innerHeight - 230, 200, mapW * .64));
   mapR.setPixelRatio(Math.min(devicePixelRatio, 2)); mapR.setSize(mapW, mapH);
-  // on recule la caméra jusqu'à voir toute la station, du village au sommet
-  const tz = ZMAX * .5, tgt = new THREE.Vector3(center(tz), H(center(tz), tz) + 40, tz);
   mapCam.aspect = mapW / mapH; mapCam.updateProjectionMatrix();
-  const dist = 3300 * Math.max(1, .9 / mapCam.aspect);
-  mapCam.position.set(tgt.x + 150, tgt.y + dist * .36, tgt.z + dist * .93);
-  mapCam.lookAt(tgt);
+  const fit = Math.max(1, 1.5 / mapCam.aspect);
+  mapCam.position.set(0, 2350 * fit, 1750 * fit); mapCam.lookAt(0, 0, 70);
   mapR.render(mapScene, mapCam);
   const wrap = $('mapWrap');
   wrap.querySelectorAll('.tp').forEach(e => e.remove());
@@ -1000,10 +1081,10 @@ function openMap() { state = 'map'; keys.l = keys.r = keys.b = false; held = 0; 
 function closeMap() { if (state !== 'map') return; state = 'play'; lastT = performance.now(); showScreen(null); }
 function teleport(t) {
   endRun('Téléportation');
-  Object.assign(S, { x: t.x, z: t.z, y: H(t.x, t.z), vx: 0, vy: 0, vz: 1, h: 0, air: false, ride: null, brk: true, last: { x: t.x, z: t.z } });
+  Object.assign(S, { x: t.x, z: t.z, y: H(t.x, t.z), vx: 0, vy: 0, vz: 0, h: downhill(t.x, t.z), air: false, ride: null, brk: true, last: { x: t.x, z: t.z } });
   startRun();
-  updateChunks(S.z, true);
-  cam.position.set(S.x, S.y + 30, S.z - 24); camLook.set(S.x, S.y, S.z + 11);
+  updateChunks(S.x, S.z, true); camYaw = S.h;
+  cam.position.set(S.x - Math.sin(S.h) * 24, S.y + 30, S.z - Math.cos(S.h) * 24); camLook.set(S.x, S.y, S.z);
   closeMap();
   toast(t.name, 'Téléportation');
 }
@@ -1246,8 +1327,8 @@ function startPresence() {
   console.assert(h1 === H(12.3, 456.7) && Number.isFinite(h1), 'terrain non déterministe');
   resetRun(); state = 'play';
   for (let i = 0; i < 300; i++) step(1 / 60);
-  console.assert(Number.isFinite(S.x + S.z + S.y + S.vx + S.vz) && S.z > 27, 'physique : le skieur doit descendre', S);
-  const l0 = LIFTS[1]; S.x = l0.b.x; S.z = l0.b.z - 1; S.y = H(S.x, S.z); S.vx = S.vz = 0; startRun();
+  console.assert(Number.isFinite(S.x + S.z + S.y + S.vx + S.vz) && S.dist > 10, 'physique : le skieur doit descendre', S.dist);
+  const l0 = LIFTS[1]; S.x = l0.b.x - l0.dx; S.z = l0.b.z - l0.dz; S.y = H(S.x, S.z); S.vx = S.vz = 0; startRun();
   step(1 / 60);
   console.assert(S.ride === l0, 'téléski : embarquement');
   for (let i = 0; i < 60 * 60 && S.ride; i++) step(1 / 60);
@@ -1257,7 +1338,7 @@ function startPresence() {
 }
 
 // ---------- Boucle ----------
-resetRun(); updateChunks(S.z, true);
+resetRun(); updateChunks(S.x, S.z, true);
 cam.position.set(S.x + 160, S.y + 110, S.z); camLook.set(S.x, S.y, S.z + 80);
 function resize() {
   R.setSize(innerWidth, innerHeight); cam.aspect = innerWidth / innerHeight; cam.updateProjectionMatrix();
@@ -1271,7 +1352,7 @@ function frame(t) {
   const dt = Math.min((t - lastT) / 1000, 1 / 20); lastT = t;
   if (state === 'play') { step(dt / 2); if (state === 'play') step(dt / 2); }
   else if (state === 'crash') crashStep(dt);
-  updateChunks(S.z, false);
+  updateChunks(S.x, S.z, false);
   updateLifts(t / 1000);
   updateSkier(dt);
   if (state === 'map' && net && (mapT -= dt) < 0) { mapT = .25; drawMarkers(); }

@@ -17,9 +17,11 @@ Jeu de ski en 3D vu de dessus, jouable dans le navigateur.
 
 ## Contenu
 
-- Station en monde ouvert : sommet, 4 téléskis, tremplins, village.
+- Île gelée en monde ouvert : grand pic central, massifs, forêts, lacs et rivières gelés, falaises, mer et icebergs.
+- 6 téléskis, tremplins dans le sens de la pente.
 - Neige damée, poudreuse et glace, avec traces et gerbes de neige.
-- Plan des pistes en 3D avec téléportation.
+- Plan de l'île en 3D avec téléportation.
+- Shaders : neige scintillante, glace fissurée qui reflète le ciel, mer animée avec reflets du soleil, ciel.
 
 Mode en ligne : choisis un pseudo, puis « Piste publique » ou un code de piste privée à partager. Les positions et le classement passent par le serveur MQTT public et gratuit de HiveMQ : n'y mets rien de personnel, et n'importe qui peut écrire dans le classement.
 
