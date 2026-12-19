@@ -213,6 +213,7 @@ body.touch.playing .touchbtn{display:block}
               <dt>C</dt><dd>Vue subjective, dans la peau du skieur</dd>
               <dt>V</dt><dd>Changer d'engin (à l'arrêt)</dd>
               <dt>H</dt><dd>Masquer l'interface (photos)</dd>
+              <dt>O</dt><dd>Prendre une photo</dd>
               <dt>↑ / ↓</dt><dd>Motoneige, moto : accélérer, freiner</dd>
               <dt>Clic droit</dt><dd>Regarder autour ; molette : zoom</dd>
             </dl>
@@ -1491,6 +1492,7 @@ addEventListener('keydown', e => {
   if (e.code === 'Space') { if (state === 'play') keys.jump = true; flyUp = true; e.preventDefault(); }
   if (e.code === 'KeyC' && (state === 'play' || state === 'crash')) toggleCam();
   if (e.code === 'KeyH' && state === 'play') document.body.classList.toggle('nohud');
+  if (e.code === 'KeyO' && state === 'play') takePhoto();
   if (e.code === 'KeyV' && state === 'play' && !S.ride && Math.hypot(S.vx, S.vz) < 3) { const i = VEH_KEYS.indexOf(vehicle); setVehicle(VEH_KEYS[(i + 1) % VEH_KEYS.length]); toast(VEH[vehicle].label, 'Touche V pour changer'); }
   if (e.code === 'F9' || (e.code === 'KeyK' && e.ctrlKey)) { e.preventDefault(); toggleAdmin(); }
   if (e.code === 'KeyF' && state === 'play') { if (S.fish) fishPress(); else { const f = nearSpot(); if (f && Math.hypot(S.vx, S.vz) < 4 && !S.ride) startFishing(f); } }
@@ -2492,6 +2494,92 @@ function fireworksStep(dt) {
 }
 // self-check : un fantôme enregistré se relit sans NaN
 { const save = run; run = { t: .15, gh: [0, 1, 0, 0, 10, 2, 10, 1, 20, 3, 20, 2] }; ghostStep(0); console.assert(Math.abs(ghostK.g.position.x - 15) < 1e-6, 'ghost interp'); run = save; ghostK.g.visible = false; }
+// ---------- Bonshommes de neige : on peut les dégommer ----------
+const mSnow = mat(0xf4f7fb, { roughness: .9 }), mCoal = mat(0x1d1d22), mCarrot = mat(0xff7a1a, { roughness: .6 }), mScarf = mat(0xc8323c);
+const SNOWMEN = [];
+function makeSnowman() {
+  const g = new THREE.Group(), m = (geo, mt, x, y, z) => { const o = new THREE.Mesh(geo, mt); o.position.set(x, y, z); o.castShadow = true; g.add(o); return o; };
+  m(new THREE.SphereGeometry(.55, 14, 10), mSnow, 0, .45, 0); m(new THREE.SphereGeometry(.4, 14, 10), mSnow, 0, 1.12, 0); m(new THREE.SphereGeometry(.28, 12, 9), mSnow, 0, 1.62, 0);
+  m(new THREE.ConeGeometry(.05, .3, 8).rotateX(Math.PI / 2), mCarrot, 0, 1.62, .4);
+  for (const sd of [-1, 1]) m(new THREE.SphereGeometry(.035, 6, 5), mCoal, sd * .1, 1.7, .25);
+  for (const y of [.95, 1.12, 1.28]) m(new THREE.SphereGeometry(.035, 6, 5), mCoal, 0, y, .4);
+  m(new THREE.TorusGeometry(.27, .06, 6, 14).rotateX(Math.PI / 2), mScarf, 0, 1.4, 0);
+  m(new THREE.CylinderGeometry(.2, .22, .3, 12), mCoal, 0, 1.92, 0);
+  return g;
+}
+for (const [i, v] of VILLAGES.entries()) for (let k = 0, n = 0; n < 3 && k < 40; k++) {
+  const a = hash(i * 50 + k, 811) * Math.PI * 2, r = 22 + hash(i * 50 + k, 812) * 40, x = v.x + Math.cos(a) * r, z = v.z + Math.sin(a) * r;
+  if (lakeAt(x, z)?.d < 1.2 || pisteAt(x, z).d < PISTE_W || statics.some(s => Math.hypot(s.x - x, s.z - z) < s.r + 3) || SNOWMEN.some(s => Math.hypot(s.x - x, s.z - z) < 8)) continue;
+  const g = makeSnowman(); g.position.set(x, H(x, z) - .05, z); g.rotation.y = hash(i, k) * 6.3; scene.add(g);
+  SNOWMEN.push({ x, z, g, down: 0 }); n++;
+}
+function snowmenStep(dt) {
+  const sp = Math.hypot(S.vx, S.vz);
+  for (const s of SNOWMEN) {
+    if (s.down > 0) { if ((s.down -= dt) <= 0) s.g.visible = true; continue; }
+    if (state === 'play' && !S.ride && sp > 2 && Math.abs(S.x - s.x) < 1.3 && Math.abs(S.z - s.z) < 1.3 && S.y - s.g.position.y < 2) {
+      s.g.visible = false; s.down = 90;
+      emit(60, s.x, s.g.position.y + 1, s.z, S.vx * .4, 3, S.vz * .4, 3.5);
+      burst('lowpass', 700, .45, .5, 150); thud(70, .25, .35);
+      achStats.snowmen = (achStats.snowmen || 0) + 1; try { localStorage.setItem('hp-achs', JSON.stringify(achStats)); } catch (_) {}
+      toast('Pouf !', achStats.snowmen + ' bonhomme' + (achStats.snowmen > 1 ? 's' : '') + ' de neige'); unlock('bonhomme');
+      if (achStats.snowmen >= 10) unlock('bonhommes');
+    }
+  }
+}
+// ---------- Le traîneau du Père Noël, la nuit ----------
+const sleigh = new THREE.Group();
+{
+  const red = mat(0xb81d2a, { roughness: .45 }), gold = mat(0xe8b64a, { metalness: .6, roughness: .35 }), brown = mat(0x6b4a33), dark = mat(0x2a1d16);
+  const body = new THREE.Mesh(new THREE.BoxGeometry(1.4, .8, 2.4), red); body.position.y = .7; sleigh.add(body);
+  const back = new THREE.Mesh(new THREE.BoxGeometry(1.4, .7, .25), red); back.position.set(0, 1.4, -1.1); sleigh.add(back);
+  for (const sd of [-1, 1]) {
+    const run = new THREE.Mesh(new THREE.BoxGeometry(.08, .08, 3), gold); run.position.set(sd * .6, .05, .2); sleigh.add(run);
+    const curl = new THREE.Mesh(new THREE.BoxGeometry(.08, .08, .7), gold); curl.position.set(sd * .6, .28, 1.85); curl.rotation.x = -.9; sleigh.add(curl);
+    for (const z of [-.7, .8]) { const st = new THREE.Mesh(new THREE.BoxGeometry(.06, .35, .06), gold); st.position.set(sd * .6, .2, z); sleigh.add(st); }
+    const rein = new THREE.Mesh(new THREE.BoxGeometry(.03, .03, 4.6), dark); rein.position.set(sd * .55, 1.05, 3.6); sleigh.add(rein);
+  }
+  const sack = new THREE.Mesh(new THREE.SphereGeometry(.55, 10, 8), mat(0x7a5a3a)); sack.position.set(0, 1.4, -.5); sleigh.add(sack);
+  const santa = makeSkier(0xc8202c, { skis: false, poles: false, hat: 'beanie', pants: 0xc8202c, scarf: 0xffffff }); santa.g.position.set(0, .7, .2); poseSkier(santa, { crouch: 0, sit: true }, 0); sleigh.add(santa.g);
+  for (let k = 0; k < 4; k++) {
+    const d = new THREE.Group(); d.position.set((k % 2 - .5) * 1.1, .2, 3.2 + Math.floor(k / 2) * 2.2); sleigh.add(d);
+    const b = new THREE.Mesh(new THREE.BoxGeometry(.45, .5, 1.2), brown); b.position.y = .9; d.add(b);
+    const nk = new THREE.Mesh(new THREE.BoxGeometry(.2, .45, .22), brown); nk.position.set(0, 1.25, .55); nk.rotation.x = .5; d.add(nk);
+    const h = new THREE.Mesh(new THREE.BoxGeometry(.24, .24, .42), brown); h.position.set(0, 1.5, .78); d.add(h);
+    const tail = new THREE.Mesh(new THREE.BoxGeometry(.12, .12, .1), mat(0xeee4d4)); tail.position.set(0, 1.05, -.62); d.add(tail);
+    if (k === 2) { const n = new THREE.Mesh(new THREE.SphereGeometry(.09, 8, 6), new THREE.MeshBasicMaterial({ color: 0xff2020 })); n.position.set(0, 1.5, 1.01); d.add(n); }
+    for (const sd of [-1, 1]) { const ant = new THREE.Mesh(new THREE.CylinderGeometry(.02, .03, .45, 5), dark); ant.position.set(sd * .1, 1.78, .7); ant.rotation.z = sd * .5; d.add(ant); }
+    d.userData.legs = [-1, 1].flatMap(sx => [-1, 1].map(sz => { const l = new THREE.Mesh(new THREE.CylinderGeometry(.05, .04, .65, 5), dark); l.position.set(sx * .15, .45, sz * .45); d.add(l); return l; }));
+  }
+  const glow = new THREE.PointLight(0xffb35a, 0, 40); glow.position.set(0, 2, 0); sleigh.add(glow); sleigh.userData.glow = glow;
+  sleigh.traverse(o => { if (o.isMesh) o.castShadow = false; });
+  sleigh.scale.setScalar(1.55); sleigh.visible = false; scene.add(sleigh);
+}
+let sleighY = 0, sleighBell = 0;
+function sleighStep(dt, t) {
+  const on = E.night > .55;
+  sleigh.visible = on; sleigh.userData.glow.intensity = on ? 1.2 : 0;
+  if (!on) return;
+  // boucle lente qui passe au-dessus des trois villages
+  const a = t * .012, r = 760 + Math.sin(a * 3) * 120, x = Math.cos(a) * r, z = Math.sin(a) * r - 60;
+  const gy = H(x, z) + 16; sleighY = sleighY ? sleighY + (Math.max(gy, sleighY - 6 * dt) - sleighY) * Math.min(1, dt * 1.5) : gy;
+  sleigh.position.set(x, sleighY + Math.sin(t * 1.3) * 1.2, z); sleigh.rotation.y = Math.atan2(-Math.sin(a), Math.cos(a));
+  sleigh.children.forEach((d, i) => d.userData.legs?.forEach((l, j) => { l.rotation.x = Math.sin(t * 9 + i + j * 1.7) * .6; }));
+  const dist = Math.hypot(x - S.x, z - S.z);
+  if (dist < 160 && (sleighBell -= dt) < 0 && AU.ctx) { sleighBell = .18; bell(midi(88 + Math.floor(Math.random() * 3) * 2), AU.ctx.currentTime, .05 * (1 - dist / 160), AU.chimeBus); }
+  if (dist < 70 && state === 'play') unlock('noel');
+}
+ACH.push(['bonhomme', 'Pouf', 'Dégommer un bonhomme de neige'], ['bonhommes', 'Démolisseur', 'Dégommer dix bonshommes de neige'], ['noel', 'Ho ho ho', 'Croiser le traîneau du Père Noël, la nuit'], ['photo', 'Photographe', 'Prendre une photo (touche O)']);
+renderAch();
+// ---------- Photo : P enregistre l'image du jeu ----------
+function takePhoto() {
+  R.render(scene, cam); // le tampon WebGL n'est lisible que juste après un rendu
+  R.domElement.toBlob(b => {
+    if (!b) return; const a = document.createElement('a'); a.href = URL.createObjectURL(b);
+    a.download = 'hors-piste-' + new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-') + '.png'; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+  });
+  burst('highpass', 3000, .12, .25); toast('Photo enregistrée', 'Dans tes téléchargements'); unlock('photo');
+}
 // ---------- Menu : onglets, réglages ----------
 const tabs = { tabPlay: 'subKeys', tabOnline: 'subOnline', tabDefis: 'subDefis', tabFish: 'subFish', tabSet: 'subSet' };
 for (const [b, sub] of Object.entries(tabs)) $(b).addEventListener('click', () => {
@@ -2781,7 +2869,7 @@ function frame(t) {
   else if (state === 'crash') crashStep(dt);
   updateChunks(S.x, S.z, false);
   updateLifts(t / 1000);
-  updateFish(t / 1000); updateFires(t / 1000); flakesStep(t / 1000); slalomStep(dt); ghostStep(dt); fireworksStep(dt); ambienceStep(dt);
+  updateFish(t / 1000); updateFires(t / 1000); flakesStep(t / 1000); slalomStep(dt); ghostStep(dt); fireworksStep(dt); snowmenStep(dt); sleighStep(dt, t / 1000); ambienceStep(dt);
   updateAnimals(dt); updateBirds(t / 1000); achievementsStep(dt);
   updateVillagers(dt); updateNpcSkiers(dt);
   if (mapRow < MAPN) buildMapRows(6);

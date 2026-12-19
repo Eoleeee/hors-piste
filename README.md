@@ -50,3 +50,7 @@ Un seul fichier : `index.html`. Three.js r128 est chargé depuis cdnjs. Les sons
 - **H** : cache l'interface (photos).
 - **Fantôme de slalom** : ton meilleur passage est rejoué en skieur translucide.
 - **Feux d'artifice** la nuit près des villages (par beau temps).
+- **Bonshommes de neige** dans les villages : fonce dedans pour les dégommer.
+- **Traîneau du Père Noël** : la nuit, il tourne au-dessus des villages, grelots compris.
+- **O** : enregistre une photo du jeu (PNG).
+- 4 nouveaux succès (22 au total).
