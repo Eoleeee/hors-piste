@@ -12,6 +12,7 @@ Jeu de ski en 3D jouable dans le navigateur, seul ou en ligne.
 - 3 villages de chalets, avec habitants, feu de camp et sapin décoré. Des skieurs descendent les pistes.
 - 4 lacs : 2 gelés (trous de pêche), 2 en eau libre (pontons, poissons visibles).
 - Cycle jour / nuit et météo partagés entre joueurs.
+- Défis : 3 slaloms chronométrés (portes rouges et bleues, +3 s par porte manquée) et 24 flocons d'or cachés.
 
 ## Commandes
 

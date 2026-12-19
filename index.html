@@ -112,6 +112,7 @@ body.touch.playing .touchbtn{display:block}
   <div class="stack"><div class="alt"><small>Altitude</small><strong id="alt">0 m</strong></div></div>
 </div>
 <div id="centerHud" class="game">
+  <div id="chrono" class="tag" hidden style="font-size:18px;font-weight:700;padding:8px 16px"></div>
   <button id="fishHint" type="button" hidden></button>
   <div id="pisteChip"><i></i><span id="pisteName">Hors-piste</span></div>
   <div class="runs"><div class="tag">Descente <b id="runPts">0</b> pts</div><div class="tag">Record <b id="bestPts">0</b></div></div>
@@ -189,6 +190,7 @@ body.touch.playing .touchbtn{display:block}
     <div class="tabs" role="tablist">
       <button id="tabPlay" role="tab" aria-selected="true" type="button">Jouer</button>
       <button id="tabOnline" role="tab" aria-selected="false" type="button">En ligne <em id="lobbyN"></em></button>
+      <button id="tabDefis" role="tab" aria-selected="false" type="button">Défis</button>
       <button id="tabFish" role="tab" aria-selected="false" type="button">Carnet de pêche</button>
       <button id="tabSet" role="tab" aria-selected="false" type="button">Réglages</button>
     </div>
@@ -224,6 +226,12 @@ body.touch.playing .touchbtn{display:block}
         <div class="row"><input id="code" maxlength="24" placeholder="Code de piste privée" aria-label="Code de piste privée" autocomplete="off"><button class="alt2" id="joinCode" type="button">Rejoindre</button></div>
         <div class="status" id="netStatus" role="status"></div>
         <p class="status" id="mqttNote" hidden>Ta position, ta couleur et ton pseudo passent par un serveur public gratuit (HiveMQ) : n'y mets rien de personnel.</p>
+      </div>
+      <div id="subDefis" role="tabpanel" hidden>
+        <h2>Défis</h2>
+        <p>Trois slaloms chronométrés : passe la première porte pour lancer le chrono, chaque porte manquée coûte 3 secondes. Et 24 flocons d'or cachés dans le domaine.</p>
+        <ol class="carnet" id="defis"></ol>
+        <p style="margin-top:14px"><strong>Flocons d'or trouvés : <span id="flakesN">0 / 24</span></strong></p>
       </div>
       <div id="subFish" role="tabpanel" hidden>
         <h2>Carnet de pêche</h2>
@@ -1888,6 +1896,7 @@ function updateCamera(dt, t) {
     want = tmp.set(cx, Math.max(S.y + (24 + sp * .3) * zoom * ride * (1 + lookPitch * .9), H(cx, cz) + 6), cz);
     look = lookV.set(S.x + sy * 10 * zoom + S.vx * .3, S.y + 1 + Math.max(0, -lookPitch) * 14, S.z + cy * 10 * zoom + S.vz * .3);
   }
+  const fov = 48 + clamp((sp - 8) * .45, 0, 12); if (Math.abs(cam.fov - fov) > .05) { cam.fov += (fov - cam.fov) * (1 - Math.exp(-3 * dt)); cam.updateProjectionMatrix(); }
   const k = camSnap ? 1 : 1 - Math.exp(-(state === 'menu' ? 1.2 : 3.4) * dt); camSnap = false;
   cam.position.lerp(want, k); camLook.lerp(look, k); cam.lookAt(camLook);
   sun.position.set(S.x + sunDir.x * 120, S.y + Math.max(sunDir.y, .25) * 120, S.z + sunDir.z * 120); sun.target.position.set(S.x, S.y, S.z);
@@ -1938,6 +1947,7 @@ function hud(dt) {
   if (z && z !== lastZone) { $('zone').textContent = z; $('zone').classList.add('on'); zoneT = 3; }
   lastZone = z;
   if ((zoneT -= .08) < 0) $('zone').classList.remove('on');
+  slalomHud();
   drawMinimap();
 }
 
@@ -2122,8 +2132,90 @@ function adminTick(dt) {
   fpsN++; fpsT += dt;
   if (fpsT > .5) { $('fpsBox').textContent = Math.round(fpsN / fpsT) + ' i/s · ' + R.info.render.calls + ' appels'; fpsN = 0; fpsT = 0; }
 }
+// ---------- Défis : slaloms chronométrés et flocons d'or à trouver ----------
+const SLALOMS = [['Les Écureuils', 'Slalom des Écureuils'], ['La Grande Descente', 'Géant du Grand Pic'], ['Le Mur', 'Le Mur chrono']].map(([pn, name]) => {
+  const p = PISTES.find(q => q.name === pn); if (!p) return null;
+  const tot = (pisteSample(p, 0, {}), p.cum[p.cum.length - 1]), gates = [], o = {};
+  for (let s = 40, i = 0; s < Math.min(tot - 30, 700); s += 42, i++) {
+    pisteSample(p, s, o);
+    const off = (i % 2 ? 1 : -1) * 5.5, x = o.x - o.dz * off, z = o.z + o.dx * off;
+    gates.push({ x, z, dx: o.dx, dz: o.dz, y: H(x, z), red: i % 2 === 0 });
+  }
+  return { name, p, gates };
+}).filter(Boolean);
+let slalomBest = {};
+try { slalomBest = JSON.parse(localStorage.getItem('hp-slalom') || '{}') || {}; } catch (e) {}
+{
+  const pole = new THREE.CylinderGeometry(.05, .05, 2, 6).translate(0, 1, 0), flag = new THREE.BoxGeometry(1.6, .9, .03).translate(0, 1.45, 0);
+  for (const c of SLALOMS) for (const red of [true, false]) {
+    const list = c.gates.filter(g => g.red === red), m = mat(red ? 0xd8392b : 0x2b6fd8, { roughness: .5 });
+    const pos = (side) => (o, g) => { o.position.set(g.x - g.dz * side, H(g.x - g.dz * side, g.z + g.dx * side), g.z + g.dx * side); o.rotation.set(0, Math.atan2(g.dx, g.dz) + Math.PI / 2, 0); o.scale.setScalar(1); };
+    scene.add(instanced(pole, m, list, pos(-.85)), instanced(pole, m, list, pos(.85)), instanced(flag, m, list, pos(0)));
+  }
+  for (const c of SLALOMS) { const g = c.gates[0]; addSign(g.x - g.dz * 9 - g.dx * 8, g.z + g.dx * 9 - g.dz * 8, Math.atan2(-g.dx, -g.dz), [c.name, 'Passe la 1re porte'], '#ff5a1f'); }
+}
+let run = null; // slalom en cours
+function slalomStep(dt) {
+  if (state !== 'play' || S.ride) { run = null; return; }
+  if (!run) {
+    for (const c of SLALOMS) { const g = c.gates[0]; if (Math.hypot(S.x - g.x, S.z - g.z) < 3.5) { run = { c, i: 1, t: 0, pen: 0 }; toast(c.name, 'Chrono lancé'); sfx.click(); break; } }
+    return;
+  }
+  run.t += dt;
+  const g = run.c.gates[run.i], d = Math.hypot(S.x - g.x, S.z - g.z), ahead = (S.x - g.x) * g.dx + (S.z - g.z) * g.dz;
+  if (d < 3.2) { run.i++; sfx.click(); }
+  else if (ahead > 3) { run.i++; run.pen += 3; toast('Porte manquée', '+3 s'); }
+  else if (d > 90 || run.t > 300) { toast('Slalom abandonné', run.c.name); run = null; return; }
+  if (run && run.i >= run.c.gates.length) {
+    const tt = run.t + run.pen, prev = slalomBest[run.c.name], rec = !prev || tt < prev;
+    if (rec && !ADM.used) { slalomBest[run.c.name] = tt; try { localStorage.setItem('hp-slalom', JSON.stringify(slalomBest)); } catch (_) {} }
+    toast(tt.toFixed(2) + ' s', (rec ? 'Nouveau record · ' : '') + run.c.name + (run.pen ? ' · pénalités ' + run.pen + ' s' : ''));
+    sfx.trick(rec ? 5 : 3); run = null; renderDefis();
+  }
+}
+// flocons d'or
+const FLAKES = [];
+for (let i = 0; FLAKES.length < 24 && i < 600; i++) {
+  const a = hash(i, 7001) * Math.PI * 2, r = 120 + hash(i, 7002) * 1000, x = Math.cos(a) * r, z = Math.sin(a) * r;
+  if (lakeAt(x, z)?.d < 1.1 || nearLift(x, z, 10) || statics.some(s => Math.hypot(s.x - x, s.z - z) < s.r + 3) || FLAKES.some(f => Math.hypot(f.x - x, f.z - z) < 120)) continue;
+  FLAKES.push({ x, z, y: H(x, z) + 1.6, id: i });
+}
+let found = new Set();
+try { found = new Set(JSON.parse(localStorage.getItem('hp-flakes') || '[]')); } catch (e) {}
+const flakeMat = new THREE.MeshStandardMaterial({ color: 0xffc83a, emissive: 0x8a5a00, metalness: .6, roughness: .25 });
+const flakeMesh = new THREE.InstancedMesh(new THREE.OctahedronGeometry(.55, 0), flakeMat, FLAKES.length); flakeMesh.castShadow = true; scene.add(flakeMesh);
+function flakesStep(t) {
+  FLAKES.forEach((f, i) => {
+    const got = found.has(f.id);
+    liftO.position.set(f.x, f.y + Math.sin(t * 2 + i) * .25, f.z); liftO.rotation.set(0, t * 1.5 + i, 0); liftO.scale.setScalar(got ? 0 : 1); liftO.updateMatrix();
+    flakeMesh.setMatrixAt(i, liftO.matrix);
+    if (!got && state === 'play' && Math.hypot(S.x - f.x, S.z - f.z) < 2.8 && Math.abs(S.y + 1 - f.y) < 3) {
+      found.add(f.id); try { localStorage.setItem('hp-flakes', JSON.stringify([...found])); } catch (_) {}
+      toast('Flocon d\u2019or', found.size + ' / ' + FLAKES.length); sfx.trick(4); emit(30, f.x, f.y, f.z, 0, 3, 0, 4); renderDefis();
+    }
+  });
+  flakeMesh.instanceMatrix.needsUpdate = true;
+}
+function renderDefis() {
+  $('defis').replaceChildren(...SLALOMS.map(c => { const li = document.createElement('li'); const a = document.createElement('span'); a.textContent = c.name + ' (' + c.gates.length + ' portes)'; const b = document.createElement('strong'); b.textContent = slalomBest[c.name] ? slalomBest[c.name].toFixed(2) + ' s' : '—'; li.append(a, b); return li; }));
+  $('flakesN').textContent = found.size + ' / ' + FLAKES.length;
+}
+renderDefis();
+function slalomHud() {
+  const el = $('chrono');
+  if (!run) { el.hidden = true; return; }
+  el.hidden = false; el.textContent = (run.t + run.pen).toFixed(1) + ' s · porte ' + run.i + ' / ' + run.c.gates.length;
+}
+// crépitement du feu près des villages
+let crackT = 0;
+function ambienceStep(dt) {
+  if (!AU.ctx || (crackT -= dt) > 0) return;
+  crackT = .05 + Math.random() * .25;
+  const f = fires.reduce((m, f) => Math.min(m, Math.hypot(f.x - S.x, f.z - S.z)), 1e9);
+  if (f < 45) burst('bandpass', 1800 + Math.random() * 2500, .04 + Math.random() * .05, .12 * (1 - f / 45));
+}
 // ---------- Menu : onglets, réglages ----------
-const tabs = { tabPlay: 'subKeys', tabOnline: 'subOnline', tabFish: 'subFish', tabSet: 'subSet' };
+const tabs = { tabPlay: 'subKeys', tabOnline: 'subOnline', tabDefis: 'subDefis', tabFish: 'subFish', tabSet: 'subSet' };
 for (const [b, sub] of Object.entries(tabs)) $(b).addEventListener('click', () => {
   for (const [b2, s2] of Object.entries(tabs)) { $(b2).setAttribute('aria-selected', String(b2 === b)); $(s2).hidden = b2 !== b; }
   sfx.click();
@@ -2411,7 +2503,7 @@ function frame(t) {
   else if (state === 'crash') crashStep(dt);
   updateChunks(S.x, S.z, false);
   updateLifts(t / 1000);
-  updateFish(t / 1000); updateFires(t / 1000);
+  updateFish(t / 1000); updateFires(t / 1000); flakesStep(t / 1000); slalomStep(dt); ambienceStep(dt);
   updateVillagers(dt); updateNpcSkiers(dt);
   if (mapRow < MAPN) buildMapRows(6);
   applyEnv(dt);
