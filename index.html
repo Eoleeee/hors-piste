@@ -15,6 +15,7 @@ body>canvas{display:block;position:fixed;inset:0}
 button{font:inherit;cursor:pointer;color:inherit}
 button:focus-visible,input:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
 .game{display:none}body.playing .game{display:flex}
+body.nohud .game,body.nohud .bar,body.nohud #toast,body.nohud #zone{display:none!important}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 </style>
 </head>
@@ -211,6 +212,7 @@ body.touch.playing .touchbtn{display:block}
               <dt>M</dt><dd>Plan des pistes, téléportation</dd>
               <dt>C</dt><dd>Vue subjective, dans la peau du skieur</dd>
               <dt>V</dt><dd>Changer d'engin (à l'arrêt)</dd>
+              <dt>H</dt><dd>Masquer l'interface (photos)</dd>
               <dt>↑ / ↓</dt><dd>Motoneige, moto : accélérer, freiner</dd>
               <dt>Clic droit</dt><dd>Regarder autour ; molette : zoom</dd>
             </dl>
@@ -229,9 +231,11 @@ body.touch.playing .touchbtn{display:block}
       </div>
       <div id="subDefis" role="tabpanel" hidden>
         <h2>Défis</h2>
-        <p>Trois slaloms chronométrés : passe la première porte pour lancer le chrono, chaque porte manquée coûte 3 secondes. Et 24 flocons d'or cachés dans le domaine.</p>
+        <p>Un snowpark avec tremplins et rails (glisse dessus en arrivant par le haut). Trois slaloms chronométrés : passe la première porte pour lancer le chrono, chaque porte manquée coûte 3 secondes. Et 24 flocons d'or cachés dans le domaine.</p>
         <ol class="carnet" id="defis"></ol>
         <p style="margin-top:14px"><strong>Flocons d'or trouvés : <span id="flakesN">0 / 24</span></strong></p>
+        <h2 style="margin-top:18px">Succès <span id="achN" style="color:var(--ink2);font-weight:500"></span></h2>
+        <ol class="carnet" id="achList"></ol>
       </div>
       <div id="subFish" role="tabpanel" hidden>
         <h2>Carnet de pêche</h2>
@@ -458,6 +462,10 @@ function pisteAt(x, z) {
 }
 const groomAt = (x, z) => sm((PISTE_W + 3 - pisteAt(x, z).d) / 5);
 
+// snowpark (aménagé plus loin) : on y garde la place libre
+const PARK = { x: -480, z: -640, dx: -.14, dz: -.99, len: 230 };
+{ const l = Math.hypot(PARK.dx, PARK.dz); PARK.dx /= l; PARK.dz /= l; }
+const nearPark = (x, z, pad) => { const px = x - PARK.x, pz = z - PARK.z, u = px * PARK.dx + pz * PARK.dz; return u > -40 && u < PARK.len + 25 && Math.abs(-px * PARK.dz + pz * PARK.dx) < pad; };
 // ---------- Tremplins : un par case de 90 m au plus, hors pistes et dans le sens de la pente ----------
 const KC = 90, kCache = new Map();
 function kickerAt(i, j) {
@@ -467,7 +475,7 @@ function kickerAt(i, j) {
     if (hash(i * 7 + 3, j * 13 + 5) < .3) {
       const x = (i + .2 + .6 * hash(i, j + 77)) * KC, z = (j + .2 + .6 * hash(i + 55, j)) * KC, y = H0(x, z);
       const gx = (H0(x + 2, z) - H0(x - 2, z)) / 4, gz = (H0(x, z + 2) - H0(x, z - 2)) / 4, g = Math.hypot(gx, gz);
-      if (g > .14 && g < .6 && Math.hypot(x, z) < 1150 && !lakeAt(x, z) && !nearLift(x, z, 16) && !nearVillage(x, z, 40) && pisteAt(x, z).d > PISTE_W + 10) K = { x, z, dx: -gx / g, dz: -gz / g };
+      if (g > .14 && g < .6 && Math.hypot(x, z) < 1150 && !lakeAt(x, z) && !nearLift(x, z, 16) && !nearVillage(x, z, 40) && pisteAt(x, z).d > PISTE_W + 10 && !nearPark(x, z, 60)) K = { x, z, dx: -gx / g, dz: -gz / g };
     }
     kCache.set(key, K);
   }
@@ -491,7 +499,7 @@ function snowAt(x, z) {
 }
 // forêts : ceinture entre le fond des vallées et 260 m, pas sur les pistes ni dans les villages
 function forestAt(x, z, y) {
-  if (y > 300 || lakeAt(x, z)?.d < 1.15 || Math.hypot(x, z) > 1250) return 0;
+  if (y > 300 || lakeAt(x, z)?.d < 1.15 || Math.hypot(x, z) > 1250 || nearPark(x, z, 38)) return 0;
   const f = clamp((vn(x * .012 + 77, z * .012) + .05) * 1.6, 0, 1) * (1 - sm((y - 190) / 110));
   return f * (1 - groomAt(x, z)) * (nearVillage(x, z, 25) ? .15 : 1) * .5;
 }
@@ -666,7 +674,7 @@ function buildChunk(kx, kz) {
   for (let i = 0; i < 30; i++) {
     const x = x0 + hash(kx * 31 + i, kz * 17 + 4242) * L, z = z0 + hash(kx * 31 + i, kz * 17 + 77) * L, y = H(x, z);
     const sx = (H(x + 1.5, z) - H(x - 1.5, z)) / 3, sz = (H(x, z + 1.5) - H(x, z - 1.5)) / 3, g = Math.hypot(sx, sz);
-    if (g < .5 || hash(i, kx * 7 + kz) < .5 || nearLift(x, z, 9) || nearKick(x, z) || pisteAt(x, z).d < PISTE_W + 6 || lakeAt(x, z)?.d < 1.2) continue;
+    if (g < .5 || hash(i, kx * 7 + kz) < .5 || nearPark(x, z, 35) || nearLift(x, z, 9) || nearKick(x, z) || pisteAt(x, z).d < PISTE_W + 6 || lakeAt(x, z)?.d < 1.2) continue;
     const s = .8 + hash(i, kx + kz * 3) * 1.5;
     rocks.push({ x, z, y, s, r: s * .95, h: s * 1.1, rot: hash(kx, i) * 6.3 });
   }
@@ -1482,6 +1490,7 @@ addEventListener('keydown', e => {
   if (KEYMAP[e.code]) { keys[KEYMAP[e.code]] = true; e.preventDefault(); }
   if (e.code === 'Space') { if (state === 'play') keys.jump = true; flyUp = true; e.preventDefault(); }
   if (e.code === 'KeyC' && (state === 'play' || state === 'crash')) toggleCam();
+  if (e.code === 'KeyH' && state === 'play') document.body.classList.toggle('nohud');
   if (e.code === 'KeyV' && state === 'play' && !S.ride && Math.hypot(S.vx, S.vz) < 3) { const i = VEH_KEYS.indexOf(vehicle); setVehicle(VEH_KEYS[(i + 1) % VEH_KEYS.length]); toast(VEH[vehicle].label, 'Touche V pour changer'); }
   if (e.code === 'F9' || (e.code === 'KeyK' && e.ctrlKey)) { e.preventDefault(); toggleAdmin(); }
   if (e.code === 'KeyF' && state === 'play') { if (S.fish) fishPress(); else { const f = nearSpot(); if (f && Math.hypot(S.vx, S.vz) < 4 && !S.ride) startFishing(f); } }
@@ -1625,6 +1634,7 @@ function step(dt) {
   if (S.ride) return rideStep(dt);
   if (S.fish) return;
   if (ADM.fly) return flyStep(dt);
+  if (S.grind) return grindStep(dt);
   const P = SNOW[S.snow], V = VEH[vehicle], M = V.motor;
   let sp0 = Math.hypot(S.vx, S.vz);
   // direction : plus vif à basse vitesse, plus posé en vitesse
@@ -1685,9 +1695,10 @@ function step(dt) {
   S.snow = snowAt(S.x, S.z);
 
   if (!S.air && Math.hypot(S.x - S.last.x, S.z - S.last.z) > .4) { pushTrail(S.brk); S.brk = false; S.last = { x: S.x, z: S.z }; }
+  if (tryGrind()) return;
   if (!S.air && V.lift) for (const l of LIFTS) if (Math.hypot(S.x - l.b.x, S.z - l.b.z) < 5 && Math.hypot(S.vx, S.vz) < 22) return board(l);
   if (hitObstacle(S.x, S.z, S.y)) return crash('Aïe, un obstacle');
-  if (!S.air && inWater(S.x, S.z)) { sfx.splash(); emit(60, S.x, S.y + .3, S.z, 0, 4, 0, 5); return crash('Plouf !'); }
+  if (!S.air && inWater(S.x, S.z)) { sfx.splash(); unlock('plouf'); emit(60, S.x, S.y + .3, S.z, 0, 4, 0, 5); return crash('Plouf !'); }
 }
 function board(l) {
   endRun('Fin de descente');
@@ -1743,6 +1754,9 @@ function land(x, z, yt) {
   if (turns) { pts += turns * 250; parts.push(turns * 360 + '°'); }
   if (S.grabT > .25) { pts += 100 + Math.round(S.grabT * 150); parts.push('Grab'); }
   if (S.airT > 1.15) { pts += Math.round(S.airT * 60); if (!parts.length) parts.push('Envolée'); }
+  if (flips) unlock(S.flip < 0 ? 'backflip' : 'frontflip');
+  if (turns >= 2) unlock('720');
+  if (parts.length >= 3) unlock('combo');
   if (parts.length > 1) pts = Math.round(pts * (1 + .5 * (parts.length - 1))); // combo
   if (pts) { S.tricks += pts; toast(parts.join(' + '), '+' + pts + (parts.length > 1 ? ' · combo x' + (1 + .5 * (parts.length - 1)) : '')); sfx.trick(parts.length); }
 }
@@ -1911,6 +1925,7 @@ let best = 0;
 try { best = +localStorage.getItem('hp-best') || 0; } catch (e) {}
 function endRun(msg) {
   const sc = score();
+  if (sc > 100) unlock('descente');
   if (sc > 20) {
     toast(msg, sc + ' pts');
     if (sc > best && !ADM.used) { best = sc; try { localStorage.setItem('hp-best', best); } catch (e) {} }
@@ -2214,6 +2229,208 @@ function ambienceStep(dt) {
   const f = fires.reduce((m, f) => Math.min(m, Math.hypot(f.x - S.x, f.z - S.z)), 1e9);
   if (f < 45) burst('bandpass', 1800 + Math.random() * 2500, .04 + Math.random() * .05, .12 * (1 - f / 45));
 }
+// ---------- Snowpark : tremplins, rails et box ----------
+const parkAt = (s, w) => ({ x: PARK.x + PARK.dx * s - PARK.dz * w, z: PARK.z + PARK.dz * s + PARK.dx * w });
+const PARK_K = [[28, 0, 2.2, 10], [88, 0, 3.4, 14], [158, -7, 3.4, 14], [158, 9, 2.2, 10]].map(([s, w, h, len]) => ({ ...parkAt(s, w), dx: PARK.dx, dz: PARK.dz, h, len }));
+const RAILS = [[55, 0, 12, .9, .12, 'Rail'], [120, -8, 12, .7, .6, 'Box'], [120, 8, 14, 1, .12, 'Rail'], [195, 0, 18, 1, .12, 'Long rail']].map(([s, w, len, h, wd, name]) => {
+  const a = parkAt(s, w), b = parkAt(s + len, w);
+  return { a, b, len, h, w: wd, name, ya: H0(a.x, a.z) + h, yb: H0(b.x, b.z) + h };
+});
+// les tremplins du park s'ajoutent au relief (on enveloppe kick)
+const kickBase = kick;
+kick = function (x, z) {
+  let k = kickBase(x, z);
+  if (Math.abs(x - PARK.x) + Math.abs(z - PARK.z) < 400) for (const K of PARK_K) {
+    const px = x - K.x, pz = z - K.z, along = px * K.dx + pz * K.dz;
+    if (along < -K.len || along > 0) continue;
+    const lat = Math.abs(-px * K.dz + pz * K.dx); if (lat > 7) continue;
+    const t = (along + K.len) / K.len; k += K.h * t * t * (1 - sm((lat - 4.5) / 2.5));
+  }
+  return k;
+};
+{
+  const steel = mat(0xc9ced6, { metalness: .85, roughness: .25 }), dark = mat(0x2a2f38);
+  for (const r of RAILS) {
+    const g = new THREE.Group(), dx = r.b.x - r.a.x, dz = r.b.z - r.a.z, dy = r.yb - r.ya, L3 = Math.hypot(dx, dy, dz);
+    const bar = r.w > .3 ? new THREE.Mesh(new THREE.BoxGeometry(r.w * 2, .12, L3), mat(0xd8dde4, { metalness: .5, roughness: .4 })) : new THREE.Mesh(new THREE.CylinderGeometry(.06, .06, L3, 10).rotateX(Math.PI / 2), steel);
+    bar.position.set((r.a.x + r.b.x) / 2, (r.ya + r.yb) / 2, (r.a.z + r.b.z) / 2);
+    bar.lookAt(r.b.x, r.yb, r.b.z); bar.castShadow = true; scene.add(bar);
+    for (let f = 0; f <= 1.001; f += .25) { const x = r.a.x + dx * f, z = r.a.z + dz * f, y0 = H(x, z), p = new THREE.Mesh(new THREE.CylinderGeometry(.05, .05, r.ya + dy * f - y0, 6), dark); p.position.set(x, (y0 + r.ya + dy * f) / 2, z); scene.add(p); }
+  }
+  const lips = PARK_K.flatMap(K => [-5, 5].map(s => ({ x: K.x - K.dz * s, z: K.z + K.dx * s })));
+  scene.add(instanced(geoPole, mOrange, lips, (o, t) => { o.position.set(t.x, H(t.x, t.z) - .1, t.z); o.rotation.set(0, 0, 0); o.scale.setScalar(1); }), instanced(geoFlag, mOrange, lips, (o, t) => { o.position.set(t.x, H(t.x, t.z) - .1, t.z); o.rotation.set(0, Math.atan2(PARK.dx, PARK.dz), 0); o.scale.setScalar(1); }));
+  const e = parkAt(-6, 14); addSign(e.x, e.z, Math.atan2(-PARK.dx, -PARK.dz), ['Snowpark', 'Tremplins et rails'], '#ff5a1f');
+}
+TPS.push({ name: 'Snowpark', ...parkAt(-14, 0) });
+// glisse sur rail
+function tryGrind() {
+  if (S.grind || S.ride) return false;
+  for (const r of RAILS) {
+    const dx = r.b.x - r.a.x, dz = r.b.z - r.a.z, u = ((S.x - r.a.x) * dx + (S.z - r.a.z) * dz) / (r.len * r.len) * r.len;
+    if (u < .3 || u > r.len - .3) continue;
+    const w = Math.abs(((S.x - r.a.x) * -dz + (S.z - r.a.z) * dx) / r.len), top = r.ya + (r.yb - r.ya) * u / r.len;
+    if (w < r.w + .45 && S.y > top - .5 && S.y < top + .9 && S.vy <= 1) {
+      const v = (S.vx * dx + S.vz * dz) / r.len;
+      if (Math.abs(v) < 2) continue;
+      S.grind = { r, u, v, d: 0 }; S.air = false; S.vy = 0; sfx.clank(); return true;
+    }
+  }
+  return false;
+}
+function grindStep(dt) {
+  const gr = S.grind, r = gr.r, slope = (r.ya - r.yb) / r.len;
+  gr.v += (slope * G * GRAV - Math.sign(gr.v) * .4) * dt; gr.u += gr.v * dt; gr.d += Math.abs(gr.v * dt);
+  S.h = wrap(S.h + ((keys.l ? 1 : 0) - (keys.r ? 1 : 0)) * 4 * dt);
+  const dx = (r.b.x - r.a.x) / r.len, dz = (r.b.z - r.a.z) / r.len;
+  S.x = r.a.x + dx * gr.u; S.z = r.a.z + dz * gr.u; S.y = r.ya + (r.yb - r.ya) * gr.u / r.len + .06;
+  S.vx = dx * gr.v; S.vz = dz * gr.v;
+  if (Math.random() < .3) emit(1, S.x, S.y, S.z, 0, 1, 0, 1.5);
+  if (gr.u > r.len || gr.u < 0 || keys.jump || Math.abs(gr.v) < .8) {
+    const pts = Math.round(gr.d * 12);
+    S.grind = null; S.vy = keys.jump ? 5 : -(r.yb - r.ya) / r.len * gr.v; keys.jump = false; takeoff();
+    if (pts > 20) { S.tricks += pts; toast(r.name + ' · ' + gr.d.toFixed(1) + ' m', '+' + pts); sfx.trick(2); }
+    unlock('grind', gr.d);
+  }
+}
+
+// ---------- Refuge d'altitude au sommet du téléphérique ----------
+{
+  const l = LIFTS[0]; let spot = null;
+  for (const off of [40, 55, 70, -60, -75]) for (const back of [-10, 10, 25]) {
+    const x = l.t.x - l.dz * off + l.dx * back, z = l.t.z + l.dx * off + l.dz * back;
+    if (!spot && pisteAt(x, z).d > PISTE_W + 22 && !statics.some(s => Math.hypot(s.x - x, s.z - z) < s.r + 14)) spot = { x, z };
+  }
+  if (spot) {
+    const y = H(spot.x, spot.z), rot = Math.atan2(l.t.x - spot.x, l.t.z - spot.z), g = new THREE.Group();
+    for (const [geo, m] of HOUSE) g.add(new THREE.Mesh(geo, m || mWin));
+    g.scale.setScalar(1.45); g.position.set(spot.x, y - .3, spot.z); g.rotation.y = rot; g.traverse(o => { o.castShadow = true; o.receiveShadow = true; }); scene.add(g);
+    statics.push({ x: spot.x, z: spot.z, y, r: 7.5, h: 14 });
+    const fx = Math.sin(rot), fz = Math.cos(rot), deck = new THREE.Group(); deck.position.set(spot.x + fx * 11, y, spot.z + fz * 11); deck.rotation.y = rot; scene.add(deck);
+    deck.add(new THREE.Mesh(new THREE.BoxGeometry(14, .3, 9).translate(0, .15, 0), mWood));
+    const umb = [0xc8402e, 0x2f6fb0, 0xe0a13a, 0x3f8a5a];
+    [[-4, -2], [4, -2], [-4, 2.5], [4, 2.5]].forEach(([x, z], i) => {
+      const t = new THREE.Mesh(new THREE.CylinderGeometry(.6, .6, .08, 14).translate(0, 1.05, 0), mWood); t.position.set(x, 0, z); deck.add(t);
+      const leg = new THREE.Mesh(new THREE.CylinderGeometry(.05, .05, 3, 6).translate(0, 1.5, 0), mat(0x3a3f48)); leg.position.set(x, 0, z); deck.add(leg);
+      const p = new THREE.Mesh(new THREE.ConeGeometry(1.8, .7, 8).translate(0, 3.1, 0), mat(umb[i], { flatShading: true })); p.position.set(x, 0, z); p.castShadow = true; deck.add(p);
+      for (const sd of [-1, 1]) {
+        const k = makeSkier(JACKETS[(i * 2 + (sd > 0)) % 8], { skis: false, poles: false, hat: 'beanie', hatColor: JACKETS[(i + 3) % 8] });
+        k.g.traverse(o => o.castShadow = false);
+        poseSkier(k, { crouch: 0, sit: true }, 0); k.arms.forEach(a => { a.sh.rotation.x = -.9; a.el.rotation.x = -1.2; });
+        scene.remove(k.g); deck.add(k.g); k.g.position.set(x + sd * 1.1, .55 - .62, z); k.g.rotation.y = sd > 0 ? -Math.PI / 2 : Math.PI / 2; k.g.scale.setScalar(1.25);
+      }
+    });
+    statics.push({ x: deck.position.x, z: deck.position.z, y, r: 6, h: 4 });
+    addSign(spot.x + fx * 17 - fz * 6, spot.z + fz * 17 + fx * 6, rot + Math.PI, ['Refuge du Pic', 'Chocolat chaud'], null);
+  }
+}
+
+// ---------- Animaux : chamois, lièvres, oiseaux ----------
+const animals = [];
+function makeChamois() {
+  const g = new THREE.Group(), fur = mat(0x7a5a3e, { roughness: .95 }), dark = mat(0x2a211b);
+  const body = new THREE.Mesh(new THREE.SphereGeometry(.5, 10, 8).scale(.55, .55, 1.1), fur); body.position.y = .85; g.add(body);
+  const head = new THREE.Group(); head.position.set(0, 1.15, .55); g.add(head);
+  head.add(new THREE.Mesh(new THREE.SphereGeometry(.17, 8, 6).scale(.8, .9, 1.3), mat(0xd9c7a8)));
+  for (const s of [-.06, .06]) { const h = new THREE.Mesh(new THREE.CylinderGeometry(.02, .025, .25, 5), dark); h.position.set(s, .2, -.05); h.rotation.x = -.4; head.add(h); }
+  const legs = [[-.15, .35], [.15, .35], [-.15, -.35], [.15, -.35]].map(([x, z]) => { const p = new THREE.Group(); p.position.set(x, .62, z); const l = new THREE.Mesh(new THREE.CylinderGeometry(.04, .035, .62, 5).translate(0, -.31, 0), dark); p.add(l); g.add(p); return p; });
+  g.traverse(o => o.castShadow = true); scene.add(g);
+  return { g, legs, head, kind: 'chamois', speed: 1.2, run: 8.5 };
+}
+function makeHare() {
+  const g = new THREE.Group(), fur = mat(0xf2f0ea, { roughness: 1 });
+  const bd = new THREE.Mesh(new THREE.SphereGeometry(.18, 8, 6).scale(.8, .75, 1.2), fur); bd.position.y = .2; g.add(bd);
+  const head = new THREE.Mesh(new THREE.SphereGeometry(.1, 8, 6), fur); head.position.set(0, .3, .17); g.add(head);
+  for (const s of [-.04, .04]) { const e = new THREE.Mesh(new THREE.SphereGeometry(.035, 6, 4).scale(1, 3, .6), fur); e.position.set(s, .45, .14); g.add(e); }
+  g.traverse(o => o.castShadow = true); scene.add(g);
+  return { g, legs: [], head, kind: 'hare', speed: 0, run: 9 };
+}
+const HERDS = [[-820, -560], [760, -780], [-60, -420], [820, 300], [-560, 470]];
+HERDS.forEach(([hx, hz], h) => { for (let i = 0; i < 3; i++) { const a = makeChamois(); Object.assign(a, { hx, hz, x: hx + (i - 1) * 6, z: hz + i * 4, h: Math.random() * 6, t: 0, wait: Math.random() * 3, ph: 0 }); animals.push(a); } });
+for (let i = 0; i < 14; i++) {
+  const ang = hash(i, 901) * 6.28, r = 200 + hash(i, 902) * 850, x = Math.cos(ang) * r, z = Math.sin(ang) * r;
+  if (lakeAt(x, z)?.d < 1.2) continue;
+  const a = makeHare(); Object.assign(a, { hx: x, hz: z, x, z, h: 0, t: 0, wait: 1 + Math.random() * 3, ph: 0, hop: 0 }); animals.push(a);
+}
+function updateAnimals(dt) {
+  for (const a of animals) {
+    const dp = Math.hypot(a.x - S.x, a.z - S.z);
+    a.g.visible = dp < 330; if (!a.g.visible) continue;
+    let sp = 0;
+    if (dp < (a.kind === 'hare' ? 16 : 28) && state === 'play') { a.h = Math.atan2(a.x - S.x, a.z - S.z) + Math.sin(a.ph) * .3; a.flee = 2.5; }
+    if (a.flee > 0) { a.flee -= dt; sp = a.run; }
+    else if ((a.wait -= dt) <= 0) { // flâner autour de son coin
+      if (!a.walk) { a.walk = 2 + Math.random() * 4; const back = Math.hypot(a.x - a.hx, a.z - a.hz) > 50; a.h = back ? Math.atan2(a.hx - a.x, a.hz - a.z) : Math.random() * 6.28; }
+      a.walk -= dt; sp = a.kind === 'hare' ? 3 : 1.1; if (a.walk <= 0) { a.walk = 0; a.wait = 2 + Math.random() * 5; }
+    }
+    const nx = a.x + Math.sin(a.h) * sp * dt, nz = a.z + Math.cos(a.h) * sp * dt;
+    if (!inWater(nx, nz) && !statics.some(s => Math.hypot(s.x - nx, s.z - nz) < s.r + 1)) { a.x = nx; a.z = nz; } else a.h += Math.PI * .7;
+    a.ph += dt * (sp ? 4 + sp * 1.2 : 0);
+    let lift = 0;
+    if (a.kind === 'hare') lift = sp ? Math.abs(Math.sin(a.ph)) * .35 : 0;
+    else a.legs.forEach((l, i) => l.rotation.x = Math.sin(a.ph + (i % 2 ? Math.PI : 0) + (i > 1 ? Math.PI / 2 : 0)) * (sp ? .5 : 0));
+    a.g.position.set(a.x, H(a.x, a.z) + lift, a.z); a.g.rotation.y = a.h;
+    a.g.scale.setScalar(a.kind === 'hare' ? 1.6 : 1.5);
+  }
+}
+// oiseaux : petits vols qui tournent au-dessus des sommets et des villages
+const birds = [];
+{
+  const wingGeo = new THREE.BoxGeometry(.5, .03, .18).translate(.25, 0, 0), m = mat(0x232830);
+  [[0, -350, 70], [-770, -110, 45], [730, -200, 50], [310, 330, 40]].forEach(([x, z, h], f) => {
+    for (let i = 0; i < 7; i++) {
+      const g = new THREE.Group(), l = new THREE.Mesh(wingGeo, m), r = new THREE.Mesh(wingGeo, m); r.rotation.y = Math.PI; g.add(l, r, new THREE.Mesh(new THREE.SphereGeometry(.09, 6, 4).scale(1, .8, 1.8), m));
+      g.scale.setScalar(2.2); scene.add(g); birds.push({ g, l, r, cx: x, cz: z, h, a: i * .35 + f, rad: 30 + (i % 3) * 6, y: (i % 2) * 2 });
+    }
+  });
+}
+function updateBirds(t) {
+  for (const b of birds) {
+    const a = t * .25 + b.a, x = b.cx + Math.cos(a) * b.rad, z = b.cz + Math.sin(a) * b.rad;
+    b.g.visible = Math.hypot(x - S.x, z - S.z) < 600; if (!b.g.visible) continue;
+    b.g.position.set(x, H0(b.cx, b.cz) + b.h + b.y + Math.sin(t + b.a) * 2, z); b.g.rotation.y = -a;
+    const f = Math.sin(t * 9 + b.a * 3) * .6; b.l.rotation.z = f; b.r.rotation.z = -f;
+  }
+}
+
+// ---------- Succès ----------
+const ACH = [
+  ['descente', 'Première descente', 'Finir une descente de plus de 100 points'], ['vitesse', 'Grand schuss', 'Dépasser 70 km/h à skis'],
+  ['moto', 'Plein gaz', 'Dépasser 90 km/h en moto'], ['backflip', 'Backflip', 'Réussir un backflip'], ['frontflip', 'Frontflip', 'Réussir un frontflip'],
+  ['720', '720', 'Tourner deux fois sur soi en l\u2019air'], ['combo', 'Combo', 'Enchaîner trois figures dans un saut'], ['grind', 'Grinder', 'Glisser 10 m sur un rail'],
+  ['remontees', 'Tour du domaine', 'Prendre les six remontées'], ['tram', 'Tout là-haut', 'Prendre le téléphérique'], ['poisson', 'Première prise', 'Pêcher un poisson'],
+  ['especes', 'Naturaliste', 'Pêcher cinq espèces différentes'], ['slalom', 'Chronométré', 'Finir un slalom'], ['flocons10', 'Chercheur d\u2019or', 'Trouver 10 flocons d\u2019or'],
+  ['flocons', 'Tous les flocons', 'Trouver les 24 flocons d\u2019or'], ['engins', 'Touche-à-tout', 'Essayer les six engins'], ['nuit', 'Noctambule', 'Skier de nuit'], ['plouf', 'Plouf', 'Tomber dans un lac'],
+];
+let ach = {}, achStats = { lifts: [], veh: [] };
+try { ach = JSON.parse(localStorage.getItem('hp-ach') || '{}') || {}; achStats = { lifts: [], veh: [], ...JSON.parse(localStorage.getItem('hp-achs') || '{}') }; } catch (e) {}
+function unlock(id, val) {
+  if (id === 'grind' && !(val >= 10)) return;
+  if (ach[id]) return;
+  const a = ACH.find(x => x[0] === id); if (!a) return;
+  ach[id] = Date.now(); try { localStorage.setItem('hp-ach', JSON.stringify(ach)); } catch (_) {}
+  setTimeout(() => toast('Succès : ' + a[1], a[2]), 1600); sfx.trick(5); renderAch();
+}
+function achTrack(set, v, need, id) { if (!achStats[set].includes(v)) { achStats[set].push(v); try { localStorage.setItem('hp-achs', JSON.stringify(achStats)); } catch (_) {} } if (achStats[set].length >= need) unlock(id); }
+function renderAch() {
+  $('achN').textContent = Object.keys(ach).length + ' / ' + ACH.length;
+  $('achList').replaceChildren(...ACH.map(([id, n, d]) => { const li = document.createElement('li'); if (!ach[id]) li.style.opacity = .5; const s = document.createElement('span'); s.textContent = (ach[id] ? '✓ ' : '') + n; const b = document.createElement('strong'); b.textContent = d; b.style.fontWeight = 500; b.style.fontSize = '13px'; li.append(s, b); return li; }));
+}
+renderAch();
+let achT = 0;
+function achievementsStep(dt) {
+  if ((achT -= dt) > 0 || state !== 'play') return; achT = .5;
+  const kmh = Math.hypot(S.vx, S.vz) * 3.6;
+  if (vehicle === 'ski' && kmh > 70) unlock('vitesse');
+  if (vehicle === 'moto' && kmh > 90) unlock('moto');
+  if (E.night > .7 && kmh > 20) unlock('nuit');
+  achTrack('veh', vehicle, 6, 'engins');
+  if (S.ride) { achTrack('lifts', S.ride.name, 6, 'remontees'); if (S.ride.type === 'tram') unlock('tram'); }
+  if (found.size >= 10) unlock('flocons10');
+  if (found.size >= FLAKES.length) unlock('flocons');
+  if (Object.keys(carnet).length) unlock('poisson');
+  if (Object.keys(carnet).length >= 5) unlock('especes');
+  if (Object.keys(slalomBest).length) unlock('slalom');
+}
 // ---------- Menu : onglets, réglages ----------
 const tabs = { tabPlay: 'subKeys', tabOnline: 'subOnline', tabDefis: 'subDefis', tabFish: 'subFish', tabSet: 'subSet' };
 for (const [b, sub] of Object.entries(tabs)) $(b).addEventListener('click', () => {
@@ -2504,6 +2721,7 @@ function frame(t) {
   updateChunks(S.x, S.z, false);
   updateLifts(t / 1000);
   updateFish(t / 1000); updateFires(t / 1000); flakesStep(t / 1000); slalomStep(dt); ambienceStep(dt);
+  updateAnimals(dt); updateBirds(t / 1000); achievementsStep(dt);
   updateVillagers(dt); updateNpcSkiers(dt);
   if (mapRow < MAPN) buildMapRows(6);
   applyEnv(dt);

@@ -41,3 +41,10 @@ F9 ou Ctrl+K : heure, météo, vitesse du jeu, invincible, vol libre, compteur d
 Choisis un pseudo, puis « Piste publique » ou un code de piste privée. Les positions et le classement passent par le serveur MQTT public et gratuit de HiveMQ : n'y mets rien de personnel, et n'importe qui peut écrire dans le classement.
 
 Un seul fichier : `index.html`. Three.js r128 est chargé depuis cdnjs. Les sons et la musique sont générés dans le navigateur.
+
+## Nouveautés
+- **Snowpark** (TP « Snowpark ») : tremplins alignés et 4 rails à grinder.
+- **Refuge du Pic** en haut du téléphérique : terrasse, parasols, skieurs attablés.
+- **Faune** : chamois, lièvres, vols d'oiseaux.
+- **18 succès** dans l'onglet Défis.
+- **H** : cache l'interface (photos).
