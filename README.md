@@ -1,35 +1,34 @@
 # Hors-Piste
 
-Jeu de ski en 3D vu de dessus, jouable dans le navigateur.
+Jeu de ski en 3D jouable dans le navigateur, seul ou en ligne.
 
-**Jouer :** ouvre la page GitHub Pages de ce dépôt.
+**Jouer :** https://eoleeee.github.io/hors-piste/
+
+## Le domaine
+
+- Grand domaine fermé par des sommets, terrain lissé.
+- 8 pistes balisées (vertes, bleues, rouges, noires) avec jalons, lignes de damage et panneaux.
+- Remontées : 1 téléphérique, 3 télésièges, 2 téléskis.
+- 3 villages de chalets, avec habitants, feu de camp et sapin décoré. Des skieurs descendent les pistes.
+- 4 lacs : 2 gelés (trous de pêche), 2 en eau libre (pontons, poissons visibles).
+- Cycle jour / nuit et météo partagés entre joueurs.
 
 ## Commandes
 
 | Touche | Action |
 |---|---|
-| ← → ou A D | Tourner, et tourner sur soi en l'air |
-| ↑ ou W | Pousser sur les bâtons ; backflip en l'air |
-| Maj ou E | Grab en l'air |
-| Clic droit + souris | Regarder autour ; molette pour zoomer |
-| ↓ ou S | Freiner en chasse-neige ; frontflip en l'air |
-| Espace | Sauter, ou lâcher la perche du téléski |
+| ← → | Tourner, et tourner sur soi en l'air |
+| ↓ | Freiner ; frontflip en l'air |
+| ↑ | Pousser sur les bâtons ; backflip en l'air |
+| Espace | Sauter ; lâcher la perche du téléski |
+| Maj | Grab en l'air |
+| F | Pêcher près d'un ponton ou d'un trou dans la glace |
 | M | Plan des pistes et téléportation |
+| Clic droit + souris | Regarder autour ; molette pour zoomer |
 | Échap | Pause |
-| Souris / doigt | Maintenir et glisser pour diriger |
 
-## Contenu
+## En ligne
 
-- Île gelée en monde ouvert : grand pic central, massifs, forêts, lacs et rivières gelés, falaises, mer et icebergs.
-- 6 téléskis, tremplins dans le sens de la pente.
-- 4 biomes : forêt de sapins, mélèzes dorés, toundra glacée, village aux chalets éclairés.
-- Cycle jour / nuit (aube, journée, coucher de soleil, nuit avec étoiles et aurores) et météo (grand beau, neige, tempête), partagés entre joueurs.
-- Figures : rotations, backflips, frontflips, grabs et combos.
-- Sons et musique douce générés dans le navigateur, réglables dans le menu.
-- Neige damée, poudreuse et glace, avec traces et gerbes de neige.
-- Plan de l'île en 3D avec téléportation.
-- Shaders : neige scintillante, glace fissurée qui reflète le ciel, mer animée avec reflets du soleil, ciel.
+Choisis un pseudo, puis « Piste publique » ou un code de piste privée. Les positions et le classement passent par le serveur MQTT public et gratuit de HiveMQ : n'y mets rien de personnel, et n'importe qui peut écrire dans le classement.
 
-Mode en ligne : choisis un pseudo, puis « Piste publique » ou un code de piste privée à partager. Les positions et le classement passent par le serveur MQTT public et gratuit de HiveMQ : n'y mets rien de personnel, et n'importe qui peut écrire dans le classement.
-
-Un seul fichier : `index.html`. Three.js r128 est chargé depuis cdnjs.
+Un seul fichier : `index.html`. Three.js r128 est chargé depuis cdnjs. Les sons et la musique sont générés dans le navigateur.
