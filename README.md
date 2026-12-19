@@ -57,3 +57,4 @@ Un seul fichier : `index.html`. Three.js r128 est chargé depuis cdnjs. Les sons
 - **Moka**, un chien qui te suit partout.
 - **Radars** sur La Directe, Le Mur et La Grande Descente, avec record.
 - 25 succès au total.
+- **Post-traitement** (qualité haute) : anticrénelage, netteté locale, ombres bleutées, halo la nuit, flou de vitesse, vignette, grain.
