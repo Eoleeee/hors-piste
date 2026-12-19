@@ -561,12 +561,14 @@ function instanced(geo, m, list, fn) {
 }
 const tmpC = new THREE.Color();
 // couleur et surface d'un point du terrain (partagées avec le plan des pistes)
-function groundColor(x, z, y, ny, out) {
-  const ice = iceAt(x, z), lk = lakeAt(x, z);
-  let base = kick(x, z) > .03 ? C_KICK : C_SNOW[snowAt(x, z)];
+function groundColor(x, z, y, ny, out, pd = pisteAt(x, z).d) {
+  // même règle que snowAt, sans refaire les calculs coûteux
+  const lk = lakeAt(x, z), ice = lk && lk.L.ice ? sm((1.02 - lk.d) / .06) : 0, groom = sm((PISTE_W + 3 - pd) / 5), v = nearVillage(x, z, 10);
+  const st = ice > .5 ? 2 : groom > .5 || v ? 0 : vn(x * .013 + 300, z * .013 - 200) + (y > 200 ? .4 : 0) > .1 ? 1 : 0;
+  let base = kick(x, z) > .03 ? C_KICK : C_SNOW[st];
   if (lk && !lk.L.ice && lk.d < 1.15) base = C_SHORE;
-  const v = nearVillage(x, z, 0); if (v && vn(x * .05, z * .05) > .7) base = C_PATH; // chemins tassés
-  const rock = (1 - sm((ny - .6) / .15)) * (1 - groomAt(x, z));
+  if (v && Math.hypot(x - v.x, z - v.z) < v.r && vn(x * .05, z * .05) > .7) base = C_PATH; // chemins tassés
+  const rock = (1 - sm((ny - .6) / .15)) * (1 - groom);
   const n = 1 + vn(x * .35, z * .35) * .025;
   out.r = (base.r + (C_ROCK.r - base.r) * rock) * n; out.g = (base.g + (C_ROCK.g - base.g) * rock) * n; out.b = (base.b + (C_ROCK.b - base.b) * rock) * n;
   return ice;
@@ -580,9 +582,10 @@ function buildChunk(kx, kz) {
     const hx = (P[(j + 1) * C + i + 2] - P[(j + 1) * C + i]) / (2 * D), hz = (P[(j + 2) * C + i + 1] - P[j * C + i + 1]) / (2 * D), l = Math.hypot(hx, 1, hz);
     pos[q * 3] = x; pos[q * 3 + 1] = y; pos[q * 3 + 2] = z;
     nor[q * 3] = -hx / l; nor[q * 3 + 1] = 1 / l; nor[q * 3 + 2] = -hz / l;
-    const ice = groundColor(x, z, y, 1 / l, tmpC), pa = pisteAt(x, z);
+    const pa = pisteAt(x, z), pd = pa.d, pdx = pa.dx, pdz = pa.dz;
+    const ice = groundColor(x, z, y, 1 / l, tmpC, pd);
     col[q * 3] = tmpC.r; col[q * 3 + 1] = tmpC.g; col[q * 3 + 2] = tmpC.b;
-    surf[q * 4] = ice; surf[q * 4 + 1] = sm((PISTE_W + 2 - pa.d) / 4); surf[q * 4 + 2] = pa.dx; surf[q * 4 + 3] = pa.dz;
+    surf[q * 4] = ice; surf[q * 4 + 1] = sm((PISTE_W + 2 - pd) / 4); surf[q * 4 + 2] = pdx; surf[q * 4 + 3] = pdz;
   }
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
@@ -634,7 +637,7 @@ function updateChunks(x, z, all) {
   const cx = Math.floor(x / L), cz = Math.floor(z / L), want = [];
   for (let a = -3; a <= 3; a++) for (let b = -3; b <= 3; b++) {
     const kx = cx + a, kz = cz + b;
-    if (Math.hypot((kx + .5) * L - x, (kz + .5) * L - z) < 430 && Math.hypot((kx + .5) * L, (kz + .5) * L) < 2000) want.push(kx + ',' + kz);
+    if (Math.hypot((kx + .5) * L - x, (kz + .5) * L - z) < 400 && Math.hypot((kx + .5) * L, (kz + .5) * L) < 2000) want.push(kx + ',' + kz);
   }
   want.sort((p, q) => { const [a, b] = p.split(',').map(Number), [c, d] = q.split(',').map(Number); return Math.hypot(a - cx, b - cz) - Math.hypot(c - cx, d - cz); });
   for (const [k, c] of chunks) if (!want.includes(k)) { scene.remove(c.grp); c.geo.dispose(); chunks.delete(k); }
