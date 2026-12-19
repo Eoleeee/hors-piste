@@ -53,4 +53,7 @@ Un seul fichier : `index.html`. Three.js r128 est chargé depuis cdnjs. Les sons
 - **Bonshommes de neige** dans les villages : fonce dedans pour les dégommer.
 - **Traîneau du Père Noël** : la nuit, il tourne au-dessus des villages, grelots compris.
 - **O** : enregistre une photo du jeu (PNG).
-- 4 nouveaux succès (22 au total).
+- **Parapente** (G) : décolle avec de l'élan, les pentes face au vent te portent.
+- **Moka**, un chien qui te suit partout.
+- **Radars** sur La Directe, Le Mur et La Grande Descente, avec record.
+- 25 succès au total.

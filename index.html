@@ -214,6 +214,7 @@ body.touch.playing .touchbtn{display:block}
               <dt>V</dt><dd>Changer d'engin (à l'arrêt)</dd>
               <dt>H</dt><dd>Masquer l'interface (photos)</dd>
               <dt>O</dt><dd>Prendre une photo</dd>
+              <dt>G</dt><dd>Parapente (décoller / lâcher)</dd>
               <dt>↑ / ↓</dt><dd>Motoneige, moto : accélérer, freiner</dd>
               <dt>Clic droit</dt><dd>Regarder autour ; molette : zoom</dd>
             </dl>
@@ -1493,6 +1494,7 @@ addEventListener('keydown', e => {
   if (e.code === 'KeyC' && (state === 'play' || state === 'crash')) toggleCam();
   if (e.code === 'KeyH' && state === 'play') document.body.classList.toggle('nohud');
   if (e.code === 'KeyO' && state === 'play') takePhoto();
+  if (e.code === 'KeyG') paraToggle();
   if (e.code === 'KeyV' && state === 'play' && !S.ride && Math.hypot(S.vx, S.vz) < 3) { const i = VEH_KEYS.indexOf(vehicle); setVehicle(VEH_KEYS[(i + 1) % VEH_KEYS.length]); toast(VEH[vehicle].label, 'Touche V pour changer'); }
   if (e.code === 'F9' || (e.code === 'KeyK' && e.ctrlKey)) { e.preventDefault(); toggleAdmin(); }
   if (e.code === 'KeyF' && state === 'play') { if (S.fish) fishPress(); else { const f = nearSpot(); if (f && Math.hypot(S.vx, S.vz) < 4 && !S.ride) startFishing(f); } }
@@ -1637,6 +1639,7 @@ function step(dt) {
   if (S.fish) return;
   if (ADM.fly) return flyStep(dt);
   if (S.grind) return grindStep(dt);
+  if (S.para) return paraStep(dt);
   const P = SNOW[S.snow], V = VEH[vehicle], M = V.motor;
   let sp0 = Math.hypot(S.vx, S.vz);
   // direction : plus vif à basse vitesse, plus posé en vitesse
@@ -2580,6 +2583,104 @@ function takePhoto() {
   });
   burst('highpass', 3000, .12, .25); toast('Photo enregistrée', 'Dans tes téléchargements'); unlock('photo');
 }
+// ---------- Parapente : G pour décoller, G pour lâcher ----------
+const para = new THREE.Group();
+{
+  const cols = [0xff5a3c, 0xffb347, 0xfff1d6, 0x3cb6ff, 0x2a6fdb], N = 11, span = 9.5, mC = cols.map(c => mat(c, { roughness: .6, side: THREE.DoubleSide }));
+  const lp = [];
+  for (let i = 0; i < N; i++) {
+    const a = (i / (N - 1) - .5) * 2.1, x = Math.sin(a) * span / 2, y = Math.cos(a) * 2.2;
+    const c = new THREE.Mesh(new THREE.BoxGeometry(span / N * 1.04, .22, 2.4), mC[Math.abs(i - (N - 1) / 2) % mC.length | 0]);
+    c.position.set(x, 6.4 + y, 0); c.rotation.z = -a; para.add(c);
+    lp.push(0, 1.9, 0, x, 6.4 + y, .6, 0, 1.9, 0, x, 6.4 + y, -.8);
+  }
+  const lg = new THREE.BufferGeometry(); lg.setAttribute('position', new THREE.Float32BufferAttribute(lp, 3));
+  para.add(new THREE.LineSegments(lg, new THREE.LineBasicMaterial({ color: 0x333a44, transparent: true, opacity: .6 })));
+  para.traverse(o => { if (o.isMesh) o.castShadow = true; }); para.visible = false; scene.add(para);
+}
+let paraT = 0;
+function paraToggle() {
+  if (state !== 'play' || S.ride || S.fish || S.grind || VEH[vehicle].motor) return;
+  if (S.para) { S.para = false; S.air = true; takeoff(); toast('Voile lâchée', 'Gare à la réception'); return; }
+  const sp = Math.hypot(S.vx, S.vz);
+  if (!S.air && sp < 4) { toast('Parapente', 'Prends de l\u2019élan pour décoller (G)'); return; }
+  S.para = true; S.air = true; takeoff(); S.y += 1.2; S.vy = 0; paraT = 0;
+  toast('Parapente', 'Flèches pour tourner · haut accélère · bas freine'); burst('bandpass', 400, .8, .25, 1200); unlock('para');
+}
+function paraStep(dt) {
+  const turn = (keys.l ? 1 : 0) - (keys.r ? 1 : 0), f = (keys.u ? 1 : 0) - (keys.b ? 1 : 0);
+  S.h = wrap(S.h + turn * 1.05 * dt); S.turn += (turn * 1.05 - S.turn) * (1 - Math.exp(-4 * dt));
+  const v = 12 + f * 4, sink = 1.25 + (f > 0 ? .9 : 0) - (f < 0 ? .35 : 0) + Math.abs(turn) * .5;
+  // ascendance sur les pentes au soleil : on peut tenir longtemps si on longe le relief
+  const g = H(S.x, S.z), lift = clamp((H(S.x + Math.sin(S.h) * 25, S.z + Math.cos(S.h) * 25) - g) * .06, -.4, 1.3) * (1 - weather * .7);
+  S.vx += (Math.sin(S.h) * v - S.vx) * (1 - Math.exp(-1.5 * dt)); S.vz += (Math.cos(S.h) * v - S.vz) * (1 - Math.exp(-1.5 * dt));
+  S.vy = -sink + lift; S.x = clamp(S.x + S.vx * dt, -WORLD, WORLD); S.z = clamp(S.z + S.vz * dt, -WORLD, WORLD); S.y += S.vy * dt; S.pitch = 0;
+  paraT += dt; keys.jump = false;
+  if (paraT > 60 && state === 'play') unlock('vol');
+  const gy = H(S.x, S.z);
+  if (S.y <= gy + .05) { S.para = false; S.air = false; S.y = gy; S.vx *= .6; S.vz *= .6; S.vy = 0; if (state === 'play') { toast('Atterrissage', Math.round(paraT) + ' s de vol'); sfx.click(); } }
+}
+function paraVisual(dt) {
+  para.visible = !!S.para && state === 'play';
+  if (!para.visible) return;
+  para.position.set(S.x, S.y, S.z); para.rotation.set(0, S.h, 0); para.rotateZ(clamp(-S.turn * .35, -.4, .4));
+}
+// ---------- Moka, le chien qui te suit ----------
+const dog = { x: 0, z: 0, h: 0, ph: 0, bark: 0, k: new THREE.Group(), legs: [] };
+{
+  const fur = mat(0x8a5a36, { roughness: .9 }), light = mat(0xf0e2cc, { roughness: .9 }), dark = mat(0x22180f), red = mat(0xd8323c);
+  const m = (geo, mt, x, y, z, p = dog.k) => { const o = new THREE.Mesh(geo, mt); o.position.set(x, y, z); o.castShadow = true; p.add(o); return o; };
+  m(new THREE.BoxGeometry(.34, .32, .8), fur, 0, .55, 0); m(new THREE.BoxGeometry(.3, .14, .6), light, 0, .4, .02);
+  const head = new THREE.Group(); head.position.set(0, .8, .45); dog.k.add(head); dog.head = head;
+  m(new THREE.BoxGeometry(.3, .28, .3), fur, 0, 0, 0, head); m(new THREE.BoxGeometry(.18, .14, .22), light, 0, -.06, .22, head); m(new THREE.BoxGeometry(.07, .06, .05), dark, 0, -.01, .34, head);
+  for (const s of [-1, 1]) { m(new THREE.BoxGeometry(.08, .16, .05), fur, s * .1, .2, -.04, head).rotation.z = s * .25; m(new THREE.BoxGeometry(.04, .04, .02), dark, s * .08, .05, .15, head); }
+  m(new THREE.TorusGeometry(.15, .03, 6, 14).rotateX(Math.PI / 2), red, 0, .66, .38).rotation.x = .3;
+  dog.tail = m(new THREE.BoxGeometry(.07, .07, .32), fur, 0, .72, -.5); dog.tail.rotation.x = .7;
+  for (const [x, z] of [[-.11, .28], [.11, .28], [-.11, -.28], [.11, -.28]]) { const l = new THREE.Group(); l.position.set(x, .45, z); dog.k.add(l); m(new THREE.BoxGeometry(.09, .42, .09), fur, 0, -.2, 0, l); dog.legs.push(l); }
+  dog.k.scale.setScalar(1.3); scene.add(dog.k);
+}
+function bark() { burst('bandpass', 700, .09, .35, 420); setTimeout(() => burst('bandpass', 650, .08, .3, 380), 140); }
+function dogStep(dt, t) {
+  const fw = S.ride || S.para ? 0 : 1, tx = S.x - Math.sin(S.h) * 1.5 * fw + Math.cos(S.h) * 3.5, tz = S.z - Math.cos(S.h) * 1.5 * fw - Math.sin(S.h) * 3.5;
+  let dx = tx - dog.x, dz = tz - dog.z, d = Math.hypot(dx, dz);
+  if (d > 70 || !dog.x) { dog.x = tx - Math.sin(S.h) * 8; dog.z = tz - Math.cos(S.h) * 8; dog.bark = 0; dx = tx - dog.x; dz = tz - dog.z; d = Math.hypot(dx, dz); }
+  const sp = d < 1 ? 0 : Math.min(d * 1.6, 24);
+  if (sp > 0) { dog.x += dx / d * sp * dt; dog.z += dz / d * sp * dt; dog.h += wrap(Math.atan2(dx, dz) - dog.h) * (1 - Math.exp(-8 * dt)); }
+  else dog.h += wrap(Math.atan2(S.x - dog.x, S.z - dog.z) - dog.h) * (1 - Math.exp(-3 * dt));
+  dog.ph += dt * (2 + sp * .9);
+  const gy = H(dog.x, dog.z), hop = sp > 8 ? Math.abs(Math.sin(dog.ph)) * .25 : 0;
+  dog.k.position.set(dog.x, gy + hop, dog.z); dog.k.rotation.y = dog.h;
+  const a = Math.min(sp / 6, 1) * .7;
+  dog.legs.forEach((l, i) => { l.rotation.x = Math.sin(dog.ph + (i === 0 || i === 3 ? 0 : Math.PI)) * a; });
+  dog.tail.rotation.y = Math.sin(t * (sp ? 6 : 12)) * .5; dog.head.rotation.x = sp ? .1 : Math.sin(t * .7) * .1;
+  if ((dog.bark -= dt) < 0 && state === 'play' && sp < .5 && Math.hypot(S.vx, S.vz) < .5) { dog.bark = 25 + Math.random() * 30; bark(); }
+}
+// ---------- Radars de vitesse ----------
+let radarBest = {};
+try { radarBest = JSON.parse(localStorage.getItem('hp-radar') || '{}') || {}; } catch (e) {}
+const RADARS = ['La Directe', 'Le Mur', 'La Grande Descente'].map(n => {
+  const p = PISTES.find(q => q.name === n), i = Math.floor(p.pts.length * .55), a = p.pts[i], b = p.pts[i + 1], l = Math.hypot(b.x - a.x, b.z - a.z), ux = (b.x - a.x) / l, uz = (b.z - a.z) / l;
+  addSign(a.x - uz * (PISTE_W + 2), a.z + ux * (PISTE_W + 2), Math.atan2(-ux, -uz), ['Radar', n], '#ffcc00');
+  return { name: n, x: a.x, z: a.z, ux, uz, cd: 0 };
+});
+function radarStep(dt) {
+  if (state !== 'play' || S.ride || S.para) return;
+  for (const r of RADARS) {
+    if ((r.cd -= dt) > 0) continue;
+    const px = S.x - r.x, pz = S.z - r.z, along = px * r.ux + pz * r.uz, side = Math.abs(-px * r.uz + pz * r.ux);
+    if (Math.abs(along) < 1.5 && side < PISTE_W + 6) {
+      r.cd = 4; const kmh = Math.round(Math.hypot(S.vx, S.vz) * 3.6), rec = kmh > (radarBest[r.name] || 0);
+      if (kmh < 10) continue;
+      if (rec && !ADM.used) { radarBest[r.name] = kmh; try { localStorage.setItem('hp-radar', JSON.stringify(radarBest)); } catch (_) {} }
+      toast(kmh + ' km/h', 'Radar · ' + r.name + (rec ? ' · nouveau record' : ' · record ' + radarBest[r.name] + ' km/h')); sfx.click();
+      if (kmh >= 60) unlock('radar');
+    }
+  }
+}
+ACH.push(['para', 'Envol', 'Décoller en parapente (G)'], ['vol', 'Thermique', 'Voler plus d\u2019une minute en parapente'], ['radar', 'Flashé', 'Passer un radar à plus de 60 km/h']);
+renderAch();
+// self-check : un vol en parapente finit par atterrir
+{ const sv = { ...S }; Object.assign(S, { x: 0, z: 0, y: H(0, 0) + 30, h: 0, vx: 0, vz: 12, para: true, air: true, turn: 0 }); let n = 0; while (S.para && n++ < 20000) paraStep(.02); console.assert(!S.para, 'para lands'); for (const k in S) delete S[k]; Object.assign(S, sv); paraT = 0; }
 // ---------- Menu : onglets, réglages ----------
 const tabs = { tabPlay: 'subKeys', tabOnline: 'subOnline', tabDefis: 'subDefis', tabFish: 'subFish', tabSet: 'subSet' };
 for (const [b, sub] of Object.entries(tabs)) $(b).addEventListener('click', () => {
@@ -2869,7 +2970,7 @@ function frame(t) {
   else if (state === 'crash') crashStep(dt);
   updateChunks(S.x, S.z, false);
   updateLifts(t / 1000);
-  updateFish(t / 1000); updateFires(t / 1000); flakesStep(t / 1000); slalomStep(dt); ghostStep(dt); fireworksStep(dt); snowmenStep(dt); sleighStep(dt, t / 1000); ambienceStep(dt);
+  updateFish(t / 1000); updateFires(t / 1000); flakesStep(t / 1000); slalomStep(dt); ghostStep(dt); fireworksStep(dt); snowmenStep(dt); paraVisual(dt); dogStep(dt, t / 1000); radarStep(dt); sleighStep(dt, t / 1000); ambienceStep(dt);
   updateAnimals(dt); updateBirds(t / 1000); achievementsStep(dt);
   updateVillagers(dt); updateNpcSkiers(dt);
   if (mapRow < MAPN) buildMapRows(6);
