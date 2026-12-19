@@ -1140,6 +1140,7 @@ async function initMqtt() {
   try { myId = localStorage.getItem('hp-id'); } catch (e) {}
   if (!/^[a-z0-9]{10}$/.test(myId || '')) { myId = (Math.random().toString(36).slice(2) + '0000000000').slice(0, 10); try { localStorage.setItem('hp-id', myId); } catch (e) {} }
   const T = 'hors-piste-eoleeee/v1/';
+  const tabKey = myId + Math.random().toString(36).slice(2, 6); // un onglet = un skieur
   const client = mqtt.connect('wss://broker.hivemq.com:8884/mqtt', { clientId: 'hp_' + myId + Math.random().toString(36).slice(2, 6), reconnectPeriod: 4000, connectTimeout: 8000 });
   const scores = new Map(), peers = new Map();
   let cur = null, peerFns = [], self = {};
@@ -1149,7 +1150,7 @@ async function initMqtt() {
     renderBoard(rows, 'm:' + myId);
   };
   const emitPeers = () => {
-    const list = [{ peer: myId, by: null, sameTab: true, kind: 'viewer', presence: self }]
+    const list = [{ peer: tabKey, by: null, sameTab: true, kind: 'viewer', presence: self }]
       .concat([...peers].map(([id, v]) => ({ peer: id, by: null, sameTab: false, kind: 'viewer', presence: v.q })));
     for (const f of peerFns) f({ peers: list });
     $('online').textContent = cur && list.length > 1 ? list.length + ' skieurs sur ta piste' : '';
@@ -1166,7 +1167,7 @@ async function initMqtt() {
     }
     if (cur && topic.startsWith(cur + 'p/')) {
       const id = topic.slice(cur.length + 2);
-      if (id === myId) return;
+      if (id === tabKey) return;
       if (q.bye) peers.delete(id); else peers.set(id, { q: { ...q, n: nick(q.n) }, t: Date.now() });
       emitPeers();
     }
@@ -1179,9 +1180,9 @@ async function initMqtt() {
       cur = room; peers.clear(); client.subscribe(room + 'p/+');
       return {
         name,
-        presence: async p => { self = p; if (cur === room) client.publish(room + 'p/' + myId, JSON.stringify({ ...p, n: myNick() })); },
+        presence: async p => { self = p; if (cur === room) client.publish(room + 'p/' + tabKey, JSON.stringify({ ...p, n: myNick() })); },
         onPeers: fn => { peerFns.push(fn); setTimeout(emitPeers); return () => { peerFns = peerFns.filter(f => f !== fn); }; },
-        leave: async () => { client.publish(room + 'p/' + myId, '{"bye":1}'); client.unsubscribe(room + 'p/+'); if (cur === room) cur = null; peers.clear(); peerFns = []; emitPeers(); },
+        leave: async () => { client.publish(room + 'p/' + tabKey, '{"bye":1}'); client.unsubscribe(room + 'p/+'); if (cur === room) cur = null; peers.clear(); peerFns = []; emitPeers(); },
       };
     },
   };
