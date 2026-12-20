@@ -1961,8 +1961,16 @@ function fishStep(dt, t) {
 // ---------- Caméra, affichage du skieur ----------
 const XAX = new THREE.Vector3(1, 0, 0), ZAX = new THREE.Vector3(0, 0, 1), qP = new THREE.Quaternion();
 let camMode = 'third', vRoll = 0;
+try { const c = localStorage.getItem('hp-cam'); if (['third', 'high', 'fps'].includes(c)) camMode = c; } catch (e) {}
+const CAM_NAMES = { third: 'Caméra poursuite', high: 'Caméra plongeante', fps: 'Vue subjective' };
+let camY = null, camLift = 0;
+cam.near = camMode === 'fps' ? .08 : .5; cam.updateProjectionMatrix();
 const meQ = new THREE.Quaternion(), qR = new THREE.Quaternion();
-function toggleCam() { camMode = camMode === 'fps' ? 'third' : 'fps'; cam.near = camMode === 'fps' ? .08 : .5; cam.updateProjectionMatrix(); camSnap = true; toast(camMode === 'fps' ? 'Vue subjective' : 'Vue extérieure', 'Touche C pour changer'); }
+function toggleCam() {
+  camMode = { third: 'high', high: 'fps', fps: 'third' }[camMode];
+  try { localStorage.setItem('hp-cam', camMode); } catch (e) {}
+  cam.near = camMode === 'fps' ? .08 : .5; cam.updateProjectionMatrix(); camSnap = true; toast(CAM_NAMES[camMode], 'Touche C pour changer');
+}
 const UP = new THREE.Vector3(0, 1, 0), qN = new THREE.Quaternion(), qH = new THREE.Quaternion(), nrm = new THREE.Vector3();
 const camLook = new THREE.Vector3(), tmp = new THREE.Vector3(), lookV = new THREE.Vector3();
 const pp = { crouch: .2, lean: 0, plow: 0, air: false, ride: false, grab: 0, sit: false };
@@ -2021,20 +2029,31 @@ function updateCamera(dt, t) {
     sky.position.copy(cam.position); WATER_U.t.value = t / 1000;
     return;
   } else {
-    // la caméra se place derrière le skieur, dans le sens où il glisse
+    // derrière le skieur, dans le sens de la glisse ; en l'air on garde le cap (vrilles lisibles)
+    const high = camMode === 'high';
     const wantYaw = S.ride ? S.ride.rot : sp > 3 ? Math.atan2(S.vx, S.vz) : S.h;
-    camYaw = wrap(camYaw + wrap(wantYaw - camYaw) * (1 - Math.exp(-1.6 * dt)));
+    camYaw = wrap(camYaw + wrap(wantYaw - camYaw) * (1 - Math.exp(-(S.air ? .7 : S.ride ? 3 : 2.4) * dt)));
     if (!looking && (lookIdle += dt) > 2.5) { const k = Math.exp(-.8 * dt); lookYaw *= k; lookPitch *= k; }
     const yaw = camYaw + lookYaw, sy = Math.sin(yaw), cy = Math.cos(yaw);
-    const ride = S.ride ? (S.ride.type === 'tram' ? 1.8 : 1.2) : 1;
-    const back = (13 + sp * .22) * zoom * ride * (1 - lookPitch * .45);
+    const ride = S.ride ? (S.ride.type === 'tram' ? 1.8 : 1.3) : 1;
+    // hauteur lissée à part : les bosses et les sauts ne secouent pas l'image
+    if (camY === null || camSnap || Math.abs(S.y - camY) > 40) camY = S.y;
+    camY += (S.y - camY) * (1 - Math.exp(-(S.air ? 3 : 9) * dt));
+    const back = (high ? 13 + sp * .16 : 8.5 + sp * .1) * zoom * ride * (1 - lookPitch * .4);
+    const up = (high ? 21 + sp * .15 : 4.8 + sp * .06) * zoom * ride + lookPitch * (high ? 18 : 9) * zoom;
     const cx = S.x - sy * back, cz = S.z - cy * back;
-    // jamais sous le relief : la caméra passe au-dessus d'une pente qui monte derrière le skieur
-    want = tmp.set(cx, Math.max(S.y + (24 + sp * .3) * zoom * ride * (1 + lookPitch * .9), H(cx, cz) + 6), cz);
-    look = lookV.set(S.x + sy * 10 * zoom + S.vx * .3, S.y + 1 + Math.max(0, -lookPitch) * 14, S.z + cy * 10 * zoom + S.vz * .3);
+    // jamais dans la pente : on regarde le relief derrière et à mi-chemin
+    const gy = Math.max(H(cx, cz), H(S.x - sy * back * .5, S.z - cy * back * .5)) + 2.2 - camY;
+    camLift += (Math.max(0, gy - up) - camLift) * (1 - Math.exp(-(gy - up > camLift ? 12 : 2) * dt));
+    want = tmp.set(cx, camY + up + camLift, cz);
+    const ahead = (high ? 9 : 11) * zoom, ax = S.x + sy * ahead + S.vx * .12, az = S.z + cy * ahead + S.vz * .12;
+    // on vise le relief devant : dans une pente raide on regarde vers le bas, pas le ciel
+    const ly = high ? camY : Math.min(camY + 1.2, (camY + H(ax, az)) / 2 + .6);
+    look = lookV.set(ax, ly + Math.max(0, -lookPitch) * 10, az);
   }
   const fov = 48 + clamp((sp - 8) * .45, 0, 12); if (Math.abs(cam.fov - fov) > .05) { cam.fov += (fov - cam.fov) * (1 - Math.exp(-3 * dt)); cam.updateProjectionMatrix(); }
-  const k = camSnap ? 1 : 1 - Math.exp(-(state === 'menu' ? 1.2 : 3.4) * dt); camSnap = false;
+  // en jeu la caméra est calculée autour du skieur (déjà lissée) : aucun retard qui grandit avec la vitesse
+  const k = camSnap || state !== 'menu' ? 1 : 1 - Math.exp(-1.2 * dt); camSnap = false;
   cam.position.lerp(want, k); camLook.lerp(look, k); cam.lookAt(camLook);
   sun.position.set(S.x + sunDir.x * 120, S.y + Math.max(sunDir.y, .25) * 120, S.z + sunDir.z * 120); sun.target.position.set(S.x, S.y, S.z);
   sky.position.copy(cam.position);
