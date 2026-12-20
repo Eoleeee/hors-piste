@@ -58,3 +58,15 @@ Un seul fichier : `index.html`. Three.js r128 est chargé depuis cdnjs. Les sons
 - **Radars** sur La Directe, Le Mur et La Grande Descente, avec record.
 - 25 succès au total.
 - **Post-traitement** (qualité haute) : anticrénelage, netteté locale, ombres bleutées, halo la nuit, flou de vitesse, vignette, grain.
+
+## Mise à jour : glisse et monde
+- **Grabs** (Maj ou E + direction) : Indy/Mute, Nose, Tail, Melon/Japan, Stalefish/Safety.
+- **Réceptions** plus tolérantes ; en arrière, on retombe en **switch** (bonus). 180°, 540°… comptent.
+- **Grinds** : rail coudé, arc-en-ciel, box large, troncs couchés au bord des pistes ; 50-50, boardslide (tourner sur le rail), press (grab sur le rail).
+- **Portée de vue** plus grande (terrain lointain simplifié).
+- **6 essences d'arbres** : sapin, épicéa, pin arolle, mélèze, bouleau, petit sapin pris dans la neige.
+- **Relief plus naturel** : sommets irréguliers, couloirs, congères.
+- **Neige** : croûtée (ça secoue) et lourde en plus de damée, poudreuse et glace ; on s'enfonce en poudreuse à basse vitesse.
+- **Poissons modélisés** par espèce, et la prise s'affiche dans tes mains.
+- **7 météos** : grand beau, voilé, brouillard, neige, gros flocons, tempête (rafales), grand froid (poudre de diamant).
+- **Sons de neige** refaits : souffle, chuintement et crissements selon la neige.

@@ -94,7 +94,7 @@ body.touch.playing .touchbtn{display:block}
   <p class="warn">F9 ou Ctrl+K. Tant que le panneau a servi, tes descentes ne comptent pas au classement. N'importe qui qui connaît le raccourci peut l'ouvrir.</p>
   <label>Heure <span id="admTimeVal">auto</span></label>
   <label><input id="admTime" type="range" min="0" max="23.75" step=".25" value="12" aria-label="Heure"> <span><input id="admTimeAuto" type="checkbox" checked aria-label="Heure automatique"> auto</span></label>
-  <div class="seg" id="admWeather" style="margin:6px 0"><button type="button" data-w="auto" aria-pressed="true">Auto</button><button type="button" data-w="0">Beau</button><button type="button" data-w=".45">Neige</button><button type="button" data-w="1">Tempête</button></div>
+  <div class="seg" id="admWeather" style="margin:6px 0;flex-wrap:wrap"><button type="button" data-w="auto" aria-pressed="true">Auto</button><button type="button" data-w="0">Beau</button><button type="button" data-w="1">Voilé</button><button type="button" data-w="2">Brouillard</button><button type="button" data-w="3">Neige</button><button type="button" data-w="4">Gros flocons</button><button type="button" data-w="5">Tempête</button><button type="button" data-w="6">Grand froid</button></div>
   <label>Vitesse du jeu <span id="admScaleVal">1.00×</span></label>
   <input id="admScale" type="range" min=".25" max="3" step=".05" value="1" aria-label="Vitesse du jeu" style="width:100%">
   <label>Invincible <input id="admGod" type="checkbox"></label>
@@ -312,17 +312,26 @@ const LAKES = [
   { name: 'Lac Miroir', x: 990, z: 20, rx: 88, rz: 68, rot: -.5, ice: false },
 ];
 function rawBase(x, z) {
-  let y = 30 + fbm(x * .0011 + 3, z * .0011, 3) * 45, mt = 0;
+  // relief déformé : pas de cônes parfaits ni de crêtes au cordeau
+  const wx = x + fbm(x * .0024 + 11, z * .0024, 2) * 75, wz = z + fbm(x * .0024 - 5, z * .0024 + 8, 2) * 75;
+  let y = 30 + fbm(wx * .0011 + 3, wz * .0011, 3) * 45, mt = 0;
   for (const p of PEAKS) {
-    const dx = x - p.x, dz = z - p.z, d2 = dx * dx + dz * dz;
-    if (d2 >= p.r * p.r) continue;
-    const t = 1 - Math.sqrt(d2) / p.r;
+    const dx = wx - p.x, dz = wz - p.z, d2 = dx * dx + dz * dz, R = p.r * 1.3;
+    if (d2 >= R * R) continue;
+    // contour irrégulier : épaulements et combes autour de chaque sommet
+    const a = Math.atan2(dz, dx), rr = p.r * (1 + .17 * Math.sin(a * 3 + p.x * .013) + .09 * Math.sin(a * 5 + p.z * .011)), d = Math.sqrt(d2);
+    if (d >= rr) continue;
+    const t = 1 - d / rr;
     mt += p.h * t * t * (3 - 2 * t);
   }
   const k = mt / (mt + 60);
-  y += mt + (ridge(x * .003, z * .003) * 30 + fbm(x * .01, z * .01, 2) * 5) * k;
+  y += mt + (ridge(wx * .003, wz * .003) * 34 + fbm(x * .01, z * .01, 2) * 6) * k;
+  // couloirs et ravines qui descendent des sommets
+  const g = 1 - Math.abs(vn(wx * .0055 + 40, wz * .0055 - 13)); y -= g * g * g * g * 13 * k;
   const r = Math.hypot(x, z), e = sm((r - 1150) / 380);
-  return y + e * e * (520 + ridge(x * .004, z * .004) * 320) + vn(x * .045, z * .045) * .45;
+  // congères allongées par le vent + petites bosses
+  const drift = vn((x * .8 + z * .6) * .075, (z * .8 - x * .6) * .02) * .45;
+  return y + e * e * (520 + ridge(x * .004, z * .004) * 320) + vn(x * .045, z * .045) * .4 + drift * (1 - k * .5);
 }
 for (const v of VILLAGES) v.level = rawBase(v.x, v.z);
 function base(x, z) {
@@ -494,22 +503,38 @@ function kick(x, z) {
 const H = (x, z) => H0(x, z) + kick(x, z);
 const downhill = (x, z) => Math.atan2(-(H(x + 2, z) - H(x - 2, z)), -(H(x, z + 2) - H(x, z - 2)));
 // 0 damée, 1 poudreuse, 2 glace
-function snowAt(x, z) {
-  if (iceAt(x, z) > .5) return 2;
-  if (groomAt(x, z) > .5 || nearVillage(x, z, 10)) return 0;
-  return vn(x * .013 + 300, z * .013 - 200) + (H0(x, z) > 200 ? .4 : 0) > .1 ? 1 : 0;
+// 0 damée, 1 poudreuse, 2 glace, 3 croûtée (vent, crêtes), 4 lourde (bas du domaine)
+function snowType(x, z, y, groom, ice, vil) {
+  if (ice > .5) return 2;
+  if (groom > .5 || vil) return 0;
+  const n = vn(x * .013 + 300, z * .013 - 200);
+  if (n + (y > 200 ? .4 : 0) > .1) return 1;
+  if (y > 175 && vn(x * .02 - 40, z * .02 + 90) > .05) return 3;
+  return y < 70 ? 4 : 0;
 }
+function snowAt(x, z) { return snowType(x, z, H0(x, z), groomAt(x, z), iceAt(x, z), nearVillage(x, z, 10)); }
 // forêts : ceinture entre le fond des vallées et 260 m, pas sur les pistes ni dans les villages
 function forestAt(x, z, y) {
   if (y > 300 || lakeAt(x, z)?.d < 1.15 || Math.hypot(x, z) > 1250 || nearPark(x, z, 38)) return 0;
   const f = clamp((vn(x * .012 + 77, z * .012) + .05) * 1.6, 0, 1) * (1 - sm((y - 190) / 110));
   return f * (1 - groomAt(x, z)) * (nearVillage(x, z, 25) ? .15 : 1) * .5;
 }
-const treeKind = (x, z, y) => (vn(x * .004 - 9, z * .004 + 3) > .25 && y < 150) ? 1 : 0; // 1 : mélèzes dorés
+// 0 sapin, 1 mélèze doré, 2 épicéa élancé, 3 pin arolle, 4 bouleau, 5 petit sapin chargé de neige
+function treeKind(x, z, y) {
+  const r = hash(Math.floor(x * 7) + 99, Math.floor(z * 7)), n = vn(x * .004 - 9, z * .004 + 3);
+  if (r < .14) return 5;
+  if (y > 235) return r < .6 ? 3 : r < .8 ? 5 : 2;
+  if (y > 170) return r < .55 ? 2 : 0;
+  if (y < 95 && vn(x * .01 + 50, z * .01) > .3) return r < .75 ? 4 : 1;
+  if (y < 150 && n > .25) return r < .8 ? 1 : 4;
+  return r < .35 ? 2 : 0;
+}
 const SNOW = [
   { name: 'Damée',     mu: .03,  lin: 0,   grip: 6,   carry: .65, sink: 0,   spray: .6,  w: .13, col: [.62, .71, .84] },
   { name: 'Poudreuse', mu: .045, lin: .06, grip: 4.5, carry: .55, sink: .3,  spray: 2.2, w: .3,  col: [.55, .65, .8] },
   { name: 'Glace',     mu: .012, lin: 0,   grip: 1.8, carry: .75, sink: 0,   spray: .25, w: .08, col: [.55, .72, .88] },
+  { name: 'Croûtée',   mu: .035, lin: .02, grip: 3,   carry: .5,  sink: .05, spray: .9,  w: .16, col: [.58, .67, .8], chatter: 1 },
+  { name: 'Lourde',    mu: .06,  lin: .05, grip: 4.2, carry: .5,  sink: .18, spray: 1.4, w: .26, col: [.6, .66, .76] },
 ];
 const DRAG = .0058, GRAV = .95; // vitesses réalistes : ~45 km/h sur une bleue, ~75 km/h sur une noire
 // ---------- Rendu ----------
@@ -553,7 +578,7 @@ scene.add(sun, sun.target);
 const lin = h => new THREE.Color(h).convertSRGBToLinear();
 const mat = (c, o = {}) => new THREE.MeshStandardMaterial({ color: c, roughness: .75, ...o });
 // ---------- Morceaux de terrain générés à la volée, sur une grille ----------
-const L = 160, N = 80, D = L / N, C = N + 3;
+const L = 160, N = 80, D = L / N, C = N + 3, N_ = N;
 const IDX = []; for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) { const a = j * (N + 1) + i, b = a + 1, c = a + N + 1, d = c + 1; IDX.push(a, c, b, b, c, d); }
 const terrainMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .9, metalness: 0 });
 // Neige : paillettes, ombres bleutées. Pistes : lignes de damage. Lacs gelés : glace lisse avec congères.
@@ -588,7 +613,7 @@ terrainMat.onBeforeCompile = sh => {
       }
       #include <tonemapping_fragment>`);
 };
-const C_SNOW = [lin(0xf3f6fa), lin(0xffffff), lin(0xb9d6ee)], C_ROCK = lin(0x8b8f98), C_KICK = lin(0xdbe8f7), C_SHORE = lin(0xd9e8f3), C_PATH = lin(0xe7e1d8);
+const C_SNOW = [lin(0xf3f6fa), lin(0xffffff), lin(0xb9d6ee), lin(0xe6edf5), lin(0xe9ebee)], C_ROCK = lin(0x8b8f98), C_KICK = lin(0xdbe8f7), C_SHORE = lin(0xd9e8f3), C_PATH = lin(0xe7e1d8);
 
 // sapins : trois étages, chacun coiffé de neige ; mélèzes dorés à basse altitude
 const tier = (r, h, y) => new THREE.ConeGeometry(r, h, 8).translate(0, y, 0);
@@ -612,6 +637,25 @@ function mergeColored(parts) {
   return out;
 }
 const TREE_MERGED = [[0x1b4536, 0x225440, 0x2a6049], [0xb86a1e, 0xd08a2c, 0xe2a63e]].map(c => mergeColored([[geoTrunk, 0x5a3a26], [TREE_GEO[0], c[0]], [TREE_GEO[1], c[1]], [TREE_GEO[2], c[2]], [TREE_GEO[3], 0xf4f8fc], [TREE_GEO[4], 0xf4f8fc], [TREE_GEO[5], 0xf4f8fc]]));
+// autres essences : épicéa élancé, pin arolle tout rond, bouleau blanc, petit sapin pris dans la neige
+{
+  const ico = (r, x, y, z, sy = .8) => new THREE.IcosahedronGeometry(r, 0).scale(1, sy, 1).translate(x, y, z);
+  const spr = [[1.7, 3.2, 2.4], [1.4, 2.8, 3.9], [1.1, 2.5, 5.3], [.8, 2.2, 6.6], [.45, 1.8, 7.8]];
+  TREE_MERGED.push(mergeColored([[new THREE.CylinderGeometry(.18, .26, 2, 6).translate(0, 1, 0), 0x4a3020],
+    ...spr.map(([r, h, y], i) => [tier(r, h, y), [0x173d31, 0x1b4536, 0x1f4a3a, 0x225440, 0x275a46][i]]),
+    ...spr.map(([r, h, y]) => [tier(r * .62, h * .32, y + h * .22), 0xf4f8fc])]));
+  TREE_MERGED.push(mergeColored([[new THREE.CylinderGeometry(.3, .42, 2.4, 6).translate(0, 1.2, 0), 0x56402e],
+    [ico(1.9, 0, 3.2, 0), 0x2b4a2a], [ico(1.5, .9, 4.6, .3), 0x30542f], [ico(1.4, -.8, 4.4, -.4), 0x2b4a2a], [ico(1.1, 0, 5.8, 0), 0x35603a],
+    [ico(1.3, .1, 4.1, 0, .35), 0xf4f8fc], [ico(.9, .9, 5.3, .3, .35), 0xf4f8fc], [ico(.8, 0, 6.6, 0, .4), 0xf4f8fc]]));
+  const br = [];
+  for (let i = 0; i < 6; i++) { const a = i * 2.4, y = 3 + i * .55; br.push([new THREE.CylinderGeometry(.03, .05, 1.6, 4).translate(0, .8, 0).rotateZ(.9).rotateY(a).translate(0, y, 0), 0x6b5a50]); }
+  TREE_MERGED.push(mergeColored([[new THREE.CylinderGeometry(.13, .2, 7, 7).translate(0, 3.5, 0), 0xe8e4dc], ...br,
+    [ico(1, .5, 5.8, .2, 1), 0x8b6a55], [ico(.8, -.5, 6.6, -.3, 1), 0x9a7a62], [ico(.6, 0, 7.4, 0, 1), 0x8b6a55],
+    [new THREE.CylinderGeometry(.135, .135, .12, 7).translate(0, 1.4, 0), 0x2a2622], [new THREE.CylinderGeometry(.13, .13, .1, 7).translate(0, 3.1, 0), 0x2a2622]]));
+  TREE_MERGED.push(mergeColored([[new THREE.CylinderGeometry(.15, .2, .9, 6).translate(0, .45, 0), 0x4a3020],
+    [tier(1.6, 2.4, 1.6), 0x1e4a3a], [tier(1.75, 1.3, 1.95), 0xf6f9fc], [tier(1.2, 2, 2.9), 0xeef4fa], [tier(.75, 1.6, 4), 0xf6f9fc], [ico(.5, 0, 4.7, 0), 0xffffff]]));
+}
+const TREE_DIM = [[.9, 7], [.9, 7], [.75, 8.5], [1.5, 6.5], [.5, 7.5], [.85, 4.8]]; // rayon, hauteur pour les collisions
 const mTree = new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: .85 });
 let CH_R = 400;
 const geoRock = new THREE.DodecahedronGeometry(1, 1);
@@ -623,7 +667,7 @@ function instanced(geo, m, list, fn) {
   const im = new THREE.InstancedMesh(geo, m, Math.max(list.length, 1));
   im.count = list.length; im.castShadow = true; im.receiveShadow = true;
   const o = new THREE.Object3D();
-  list.forEach((t, i) => { fn(o, t); o.updateMatrix(); im.setMatrixAt(i, o.matrix); });
+  list.forEach((t, i) => { fn(o, t); o.updateMatrix(); im.setMatrixAt(i, o.matrix); if (t.c) im.setColorAt(i, t.c); });
   return im;
 }
 const tmpC = new THREE.Color();
@@ -631,7 +675,7 @@ const tmpC = new THREE.Color();
 function groundColor(x, z, y, ny, out, pd = pisteAt(x, z).d) {
   // même règle que snowAt, sans refaire les calculs coûteux
   const lk = lakeAt(x, z), ice = lk && lk.L.ice ? sm((1.02 - lk.d) / .06) : 0, groom = sm((PISTE_W + 3 - pd) / 5), v = nearVillage(x, z, 10);
-  const st = ice > .5 ? 2 : groom > .5 || v ? 0 : vn(x * .013 + 300, z * .013 - 200) + (y > 200 ? .4 : 0) > .1 ? 1 : 0;
+  const st = snowType(x, z, y, groom, ice, v);
   let base = kick(x, z) > .03 ? C_KICK : C_SNOW[st];
   if (lk && !lk.L.ice && lk.d < 1.15) base = C_SHORE;
   if (v && Math.hypot(x - v.x, z - v.z) < v.r && vn(x * .05, z * .05) > .7) base = C_PATH; // chemins tassés
@@ -640,7 +684,10 @@ function groundColor(x, z, y, ny, out, pd = pisteAt(x, z).d) {
   out.r = (base.r + (C_ROCK.r - base.r) * rock) * n; out.g = (base.g + (C_ROCK.g - base.g) * rock) * n; out.b = (base.b + (C_ROCK.b - base.b) * rock) * n;
   return ice;
 }
-function buildChunk(kx, kz) {
+// morceaux lointains : maillage deux fois moins fin (portée de vue plus grande pour le même coût)
+const NL = N / 2, IDXL = []; for (let j = 0; j < NL; j++) for (let i = 0; i < NL; i++) { const a = j * (NL + 1) + i, b = a + 1, c = a + NL + 1, d = c + 1; IDXL.push(a, c, b, b, c, d); }
+function buildChunk(kx, kz, lod) {
+  const N = lod ? NL : N_, D = L / N, C = N + 3;
   const x0 = kx * L, z0 = kz * L, P = new Float32Array(C * C);
   for (let j = 0; j < C; j++) for (let i = 0; i < C; i++) P[j * C + i] = H(x0 + (i - 1) * D, z0 + (j - 1) * D);
   const n = (N + 1) * (N + 1), pos = new Float32Array(n * 3), nor = new Float32Array(n * 3), col = new Float32Array(n * 3), surf = new Float32Array(n * 4);
@@ -659,19 +706,19 @@ function buildChunk(kx, kz) {
   geo.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
   geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
   geo.setAttribute('surf', new THREE.BufferAttribute(surf, 4));
-  geo.setIndex(IDX);
+  geo.setIndex(lod ? IDXL : IDX);
   const grp = new THREE.Group(), mesh = new THREE.Mesh(geo, terrainMat); mesh.receiveShadow = true; grp.add(mesh);
 
   const nearKick = (x, z) => { for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) { const K = kickerAt(Math.floor(x / KC) + a, Math.floor(z / KC) + b); if (K && Math.hypot(x - K.x, z - K.z) < 26) return true; } return false; };
-  const trees = [[], []], rocks = [], poles = [];
+  const trees = TREE_MERGED.map(() => []), rocks = [], poles = [];
   for (let gz = 0; gz < L; gz += 6) for (let gx = 0; gx < L; gx += 6) {
     const hi = Math.floor((x0 + gx) * 10), hz = Math.floor((z0 + gz) * 10);
     const x = x0 + gx + (hash(hi + 1, hz) - .5) * 4.5, z = z0 + gz + (hash(hi, hz + 1) - .5) * 4.5, y = H(x, z);
     if (hash(hi, hz) > forestAt(x, z, y)) continue;
     const sx = (H(x + 1, z) - H(x - 1, z)) / 2, sz = (H(x, z + 1) - H(x, z - 1)) / 2;
     if (sx * sx + sz * sz > 1 || nearLift(x, z, 9) || nearKick(x, z) || pisteAt(x, z).d < PISTE_W + 5) continue;
-    const s = .75 + hash(hi + 3, hz) * .7;
-    trees[treeKind(x, z, y)].push({ x, z, y, s, r: s * .9, h: s * 7, rot: hash(hi, hz + 9) * 6.3 });
+    const k = treeKind(x, z, y), s = (.75 + hash(hi + 3, hz) * .7) * (k === 5 ? .7 : 1), w = .85 + hash(hi + 5, hz) * .3, b = .88 + hash(hi, hz + 5) * .2;
+    trees[k].push({ x, z, y, s, w, r: s * w * TREE_DIM[k][0], h: s * TREE_DIM[k][1], rot: hash(hi, hz + 9) * 6.3, c: new THREE.Color(b, b * (.97 + hash(hi + 7, hz) * .06), b) });
   }
   for (let i = 0; i < 30; i++) {
     const x = x0 + hash(kx * 31 + i, kz * 17 + 4242) * L, z = z0 + hash(kx * 31 + i, kz * 17 + 77) * L, y = H(x, z);
@@ -684,7 +731,7 @@ function buildChunk(kx, kz) {
     const K = kickerAt(i, j); if (!K || K.x < x0 || K.x >= x0 + L || K.z < z0 || K.z >= z0 + L) continue;
     for (const s of [-4.2, 4.2]) { const x = K.x + K.dz * s, z = K.z - K.dx * s; poles.push({ x, z, y: H(x, z), rot: Math.atan2(K.dx, K.dz) + Math.PI / 2 }); }
   }
-  const place = (o, t) => { o.position.set(t.x, t.y - .25, t.z); o.rotation.set(0, t.rot, 0); o.scale.setScalar(t.s); };
+  const place = (o, t) => { o.position.set(t.x, t.y - .25, t.z); o.rotation.set((hash(t.x * 3 | 0, 1) - .5) * .08, t.rot, (hash(t.z * 3 | 0, 2) - .5) * .08); o.scale.set(t.s * t.w, t.s, t.s * t.w); };
   trees.forEach((list, k) => { if (list.length) grp.add(instanced(TREE_MERGED[k], mTree, list, place)); });
   if (rocks.length) grp.add(instanced(geoRock, mRock, rocks, (o, t) => { o.position.set(t.x, t.y + .15 * t.s, t.z); o.rotation.set(t.rot, t.rot * 2, 0); o.scale.set(t.s * 1.3, t.s * .8, t.s * 1.1); }));
   if (poles.length) {
@@ -692,18 +739,24 @@ function buildChunk(kx, kz) {
     grp.add(instanced(geoPole, mOrange, poles, pp), instanced(geoFlag, mOrange, poles, pp));
   }
   scene.add(grp);
-  return { grp, geo, obstacles: trees[0].concat(trees[1], rocks) };
+  return { grp, geo, lod, obstacles: trees.flat().concat(rocks) };
 }
 const chunks = new Map();
 function updateChunks(x, z, all) {
   const cx = Math.floor(x / L), cz = Math.floor(z / L), want = [];
-  for (let a = -3; a <= 3; a++) for (let b = -3; b <= 3; b++) {
-    const kx = cx + a, kz = cz + b;
-    if (Math.hypot((kx + .5) * L - x, (kz + .5) * L - z) < CH_R && Math.hypot((kx + .5) * L, (kz + .5) * L) < 2000) want.push(kx + ',' + kz);
+  const lodK = new Set();
+  for (let a = -5; a <= 5; a++) for (let b = -5; b <= 5; b++) {
+    const kx = cx + a, kz = cz + b, d = Math.hypot((kx + .5) * L - x, (kz + .5) * L - z);
+    if (d < CH_R && Math.hypot((kx + .5) * L, (kz + .5) * L) < 2000) { want.push(kx + ',' + kz); if (d > 300) lodK.add(kx + ',' + kz); }
   }
   want.sort((p, q) => { const [a, b] = p.split(',').map(Number), [c, d] = q.split(',').map(Number); return Math.hypot(a - cx, b - cz) - Math.hypot(c - cx, d - cz); });
   for (const [k, c] of chunks) if (!want.includes(k)) { scene.remove(c.grp); c.geo.dispose(); chunks.delete(k); }
-  for (const k of want) if (!chunks.has(k)) { const [a, b] = k.split(',').map(Number); chunks.set(k, buildChunk(a, b)); if (!all) break; } // un par image pour lisser
+  for (const k of want) {
+    const c = chunks.get(k), lod = lodK.has(k);
+    if (c && !(c.lod && !lod)) continue; // un morceau lointain qui se rapproche est refait en détail
+    if (c) { scene.remove(c.grp); c.geo.dispose(); }
+    const [a, b] = k.split(',').map(Number); chunks.set(k, buildChunk(a, b, lod)); if (!all) break; // un par image pour lisser
+  }
 }
 const statics = []; // chalets, gares : obstacles hors des morceaux de terrain
 function hitObstacle(x, z, y) {
@@ -774,10 +827,11 @@ for (const f of FISH_SPOTS) {
   }
 }
 function updateFish(t) {
-  for (const L of LAKES) if (L.mesh) L.mesh.visible = Math.hypot(L.x - S.x, L.z - S.z) < 420;
+  for (const L of LAKES) if (L.mesh) L.mesh.visible = Math.hypot(L.x - S.x, L.z - S.z) < CH_R + 40;
   for (const sc of fishSchools) {
-    if (Math.hypot(sc.L.x - S.x, sc.L.z - S.z) > 260) { sc.im.visible = false; continue; }
-    sc.im.visible = true;
+    const ims = sc.ims || [sc.im], vis = Math.hypot(sc.L.x - S.x, sc.L.z - S.z) < 260;
+    for (const im of ims) im.visible = vis;
+    if (!vis) continue;
     const L = sc.L, c = Math.cos(L.rot), s = Math.sin(L.rot);
     for (let i = 0; i < sc.n; i++) {
       const r = .25 + (i % 5) * .13, sp = (.08 + (i % 3) * .03) * (i % 2 ? 1 : -1), a = t * sp + i * 2.4 + sc.seed;
@@ -785,9 +839,9 @@ function updateFish(t) {
       liftO.position.set(L.x + ex * c - ez * s, L.level - 1.1 - (i % 3) * .5 + Math.sin(t + i) * .15, L.z + ex * s + ez * c);
       const vx = -Math.sin(a) * L.rx * sp, vz = Math.cos(a) * L.rz * sp;
       liftO.rotation.set(0, Math.atan2(vx * c - vz * s, vx * s + vz * c) + Math.sin(t * 6 + i) * .15, 0);
-      liftO.scale.setScalar(.8 + (i % 4) * .25); liftO.updateMatrix(); sc.im.setMatrixAt(i, liftO.matrix);
+      liftO.scale.setScalar(.55 + (i % 4) * .18); liftO.updateMatrix(); ims[i % ims.length].setMatrixAt(Math.floor(i / ims.length), liftO.matrix);
     }
-    sc.im.instanceMatrix.needsUpdate = true;
+    for (const im of ims) im.instanceMatrix.needsUpdate = true;
   }
 }
 
@@ -914,30 +968,46 @@ function envAt(ph) {
   const a = PRE[KF[i][1]], b = PRE[KF[i + 1][1]], f = sm((ph - KF[i][0]) / (KF[i + 1][0] - KF[i][0]));
   for (const k in E) E[k] = E[k] instanceof THREE.Color ? E[k].copy(a[k]).lerp(b[k], f) : a[k] + (b[k] - a[k]) * f;
 }
-const weatherAt = now => { const r = hash(Math.floor(now / WCYCLE), 4242); return r < .6 ? 0 : r < .9 ? .45 : .8; };
-let weather = weatherAt(Date.now()), envPhase = 0;
+// météos : neige (intensité), brouillard, nuages, vent, poudre de diamant, gros flocons
+const WTYPES = [
+  { name: 'Grand beau', s: 0, fog: 0, cloud: 0, wind: .1, dust: 0, big: 0, p: .28 },
+  { name: 'Voilé', s: 0, fog: .15, cloud: .65, wind: .25, dust: 0, big: 0, p: .13 },
+  { name: 'Brouillard', s: 0, fog: 1, cloud: .5, wind: 0, dust: 0, big: 0, p: .08 },
+  { name: 'Neige', s: .45, fog: .25, cloud: .7, wind: .3, dust: 0, big: 0, p: .2 },
+  { name: 'Gros flocons', s: .35, fog: .2, cloud: .55, wind: 0, dust: 0, big: 1, p: .1 },
+  { name: 'Tempête', s: .85, fog: .5, cloud: .9, wind: 1, dust: 0, big: 0, p: .09 },
+  { name: 'Grand froid', s: 0, fog: 0, cloud: 0, wind: .05, dust: 1, big: 0, p: .12 },
+];
+const weatherIdx = now => { let r = hash(Math.floor(now / WCYCLE), 4242); for (let i = 0; i < WTYPES.length; i++) if ((r -= WTYPES[i].p) < 0) return i; return 0; };
+const weatherAt = now => WTYPES[weatherIdx(now)].s;
+const curWType = () => WTYPES[ADM.weather ?? weatherIdx(Date.now())];
+const wx = { ...WTYPES[weatherIdx(Date.now())] };
+let weather = wx.s, envPhase = 0;
 const sunDir = new THREE.Vector3(), STORM = new THREE.Color(0xc9d3de), STORM_N = new THREE.Color(0x2a3550), tmpF = new THREE.Color();
 const WIN_DAY = new THREE.Color(0x7d93ab), WIN_NIGHT = new THREE.Color(0xffc66b);
 function applyEnv(dt) {
   const now = Date.now();
   envPhase = ADM.time ?? (now % CYCLE) / CYCLE; envAt(envPhase);
-  weather += ((ADM.weather ?? weatherAt(now)) - weather) * (1 - Math.exp(-dt / (ADM.weather != null ? 1.5 : 10)));
+  const WT = curWType(), wk = 1 - Math.exp(-dt / (ADM.weather != null ? 1.5 : 10));
+  for (const k of ['fog', 'cloud', 'wind', 'dust', 'big']) wx[k] += (WT[k] - wx[k]) * wk;
+  weather += (WT.s - weather) * wk;
   const az = -2.4 + envPhase * 1.6;
   sunDir.set(Math.cos(az) * Math.cos(E.el), Math.sin(E.el), Math.sin(az) * Math.cos(E.el));
-  sun.color.copy(E.sunCol); sun.intensity = E.sunI * (1 - .55 * weather);
+  sun.color.copy(E.sunCol); sun.intensity = E.sunI * Math.max(.12, 1 - .55 * weather - .6 * wx.cloud - .7 * wx.fog);
   hemi.color.copy(E.sky); hemi.groundColor.copy(E.gnd); hemi.intensity = E.hemiI;
   tmpF.copy(STORM).lerp(STORM_N, E.night);
-  scene.fog.color.copy(E.fog).lerp(tmpF, weather * .75);
-  const far = quality === 'high' ? 560 : 380; scene.fog.near = 170 - 125 * weather; scene.fog.far = far - (far - 190) * weather;
-  const u = sky.material.uniforms;
-  u.top.value.copy(E.top).lerp(scene.fog.color, weather * .7); u.hor.value.copy(E.hor).lerp(scene.fog.color, weather * .8);
-  u.sunCol.value.copy(E.sunCol); u.sun.value.copy(sunDir); u.night.value = E.night * (1 - weather * .8); u.t.value = now / 1000 % 10000;
+  scene.fog.color.copy(E.fog).lerp(tmpF, Math.max(weather * .75, wx.fog * .85, wx.cloud * .35));
+  const far = quality === 'high' ? 700 : 400; scene.fog.near = Math.max(8, 170 - 125 * weather - 162 * wx.fog);
+  scene.fog.far = Math.max(scene.fog.near + 60, far - (far - 190) * weather - (far - 95) * wx.fog);
+  const u = sky.material.uniforms, ov = Math.max(weather, wx.cloud * .75, wx.fog);
+  u.top.value.copy(E.top).lerp(scene.fog.color, ov * .75); u.hor.value.copy(E.hor).lerp(scene.fog.color, Math.min(1, ov * .9));
+  u.sunCol.value.copy(E.sunCol); u.sun.value.copy(sunDir); u.night.value = E.night * (1 - ov * .85); u.t.value = now / 1000 % 10000;
   const w = WATER_U;
   w.fogC.value.copy(scene.fog.color); w.fn.value = scene.fog.near; w.ff.value = scene.fog.far; w.sunD.value.copy(sunDir); w.night.value = E.night;
   R.toneMappingExposure = E.expo;
   mWin.color.copy(WIN_DAY).lerp(WIN_NIGHT, Math.max(E.win, weather * .6));
 }
-const weatherName = () => weather < .25 ? 'Grand beau' : weather < .75 ? 'Neige' : 'Tempête';
+const weatherName = () => curWType().name;
 const clockText = () => { const h = (envPhase * 24 + 6) % 24; return String(Math.floor(h)).padStart(2, '0') + 'h' + String(Math.floor(h % 1 * 6) * 10).padStart(2, '0'); };
 // ---------- Sons : tout est synthétisé (vent, glisse, réceptions, figures, musique douce) ----------
 const AU = { ctx: null, music: true, sfx: true };
@@ -961,6 +1031,7 @@ function audioInit() {
   AU.wind = loop('bandpass', 500, .6); AU.wind.g.connect(AU.sfxBus);
   AU.ski = loop('lowpass', 900, .3); AU.ski.g.connect(AU.sfxBus);
   AU.carve = loop('bandpass', 1600, 1.2); AU.carve.g.connect(AU.sfxBus);
+  AU.hiss = loop('highpass', 3000, .5); AU.hiss.g.connect(AU.sfxBus);
   // musique : accords doux et clochettes pentatoniques
   const CH = [[48, 55, 59, 64], [45, 52, 55, 60], [41, 48, 52, 57], [43, 50, 55, 62]];
   let ci = 0;
@@ -990,6 +1061,13 @@ function burst(type, freq, dur, v, sweepTo) {
   g.gain.setValueAtTime(v, t); g.gain.exponentialRampToValueAtTime(.0001, t + dur);
   s.connect(f).connect(g).connect(AU.sfxBus); s.start(t, Math.random()); s.stop(t + dur + .05);
 }
+function grain(freq, v, dur) {
+  const C = AU.ctx; if (!C) return;
+  const s = C.createBufferSource(); s.buffer = AU.noiseBuf; const f = C.createBiquadFilter(); f.type = 'bandpass'; f.frequency.value = freq; f.Q.value = 2.5;
+  const t = C.currentTime + Math.random() * .02, g = C.createGain();
+  g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(v, t + .002); g.gain.exponentialRampToValueAtTime(.0001, t + dur);
+  s.connect(f).connect(g).connect(AU.sfxBus); s.start(t, Math.random() * 1.9); s.stop(t + dur + .01);
+}
 function thud(f0, dur, v) {
   const C = AU.ctx; if (!C) return;
   const o = C.createOscillator(), g = C.createGain(), t = C.currentTime;
@@ -999,7 +1077,7 @@ function thud(f0, dur, v) {
 }
 const sfx = {
   jump: () => burst('bandpass', 700, .25, .25, 2200),
-  land: s => { burst('lowpass', 420, .22, .25 + s * .4); thud(120, .25, .3 + s * .3); },
+  land: s => { const n = S.snow; if (n === 1) { burst('lowpass', 260, .4, .35 + s * .4, 120); thud(70, .3, .2 + s * .3); } else if (n === 2) { burst('highpass', 2500, .25, .2 + s * .25); thud(140, .2, .3 + s * .3); } else { burst('bandpass', 900, .18, .3 + s * .35, 400); burst('lowpass', 420, .22, .2 + s * .3); thud(110, .25, .3 + s * .3); } },
   crash: () => { burst('lowpass', 700, .6, .7); thud(90, .4, .6); },
   splash: () => { burst('highpass', 900, .9, .6, 300); thud(80, .3, .3); },
   clank: () => { const C = AU.ctx; if (!C) return; const o = C.createOscillator(), g = C.createGain(), t = C.currentTime; o.type = 'square'; o.frequency.value = 260; g.gain.setValueAtTime(.06, t); g.gain.exponentialRampToValueAtTime(.0001, t + .12); o.connect(g).connect(AU.sfxBus); o.start(t); o.stop(t + .15); },
@@ -1009,17 +1087,28 @@ const sfx = {
 function audioUpdate(dt) {
   if (!AU.ctx) return;
   const t = AU.ctx.currentTime, sp = Math.hypot(S.vx, S.vz), playing = state === 'play' || state === 'crash';
-  AU.wind.g.gain.setTargetAtTime(.02 + weather * .1 + (playing ? Math.min(sp * .003, .08) : 0), t, .3);
-  AU.wind.f.frequency.setTargetAtTime(380 + weather * 250 + sp * 12, t, .3);
-  // glisse : un souffle feutré qui suit la vitesse, et un « chhh » quand les carres mordent
-  let ski = 0, carve = 0, f = 700, cf = 1500;
-  if (playing && !S.air && state === 'play' && !S.fish) {
-    if (S.ride) ski = S.ride.type === 'drag' ? .025 : 0;
-    else { ski = Math.min(sp * .0028, .08); carve = Math.min(S.carve * .0022, .07); }
-    if (S.snow === 1) { f = 420; cf = 900; ski *= 1.2; } else if (S.snow === 2) { f = 1800; cf = 3200; carve *= .6; }
+  const gust = wx.wind * (.7 + .4 * Math.sin(t * .6) * Math.sin(t * 1.7));
+  AU.wind.g.gain.setTargetAtTime(.015 + weather * .07 + gust * .09 + (playing ? Math.min(sp * .003, .08) : 0), t, .3);
+  AU.wind.f.frequency.setTargetAtTime(360 + gust * 320 + sp * 12, t, .3);
+  // glisse en trois couches : le corps (souffle grave), le chuintement aigu, et des grains (crissements, croûte qui casse)
+  // [corps Hz, corps gain, chuint Hz, chuint gain, carre Hz, carre Q, grains/s par m/s, grain Hz min, max, grain gain]
+  const SND = [[650, .55, 3600, .5, 2300, 3, 1.1, 1600, 3400, .028], [320, 1.25, 1400, .18, 900, 1.2, .25, 500, 1000, .02],
+               [1500, .3, 5200, .95, 3300, 7, 1.6, 2600, 4400, .03], [520, .7, 2600, .4, 1500, 2, 2.4, 800, 2200, .06], [280, 1.05, 1500, .2, 800, 1.1, .6, 400, 900, .035]][S.snow] || [];
+  let body = 0, hiss = 0, carve = 0;
+  const on = playing && !S.air && state === 'play' && !S.fish && !S.para && !S.grind;
+  if (on) {
+    if (S.ride) body = S.ride.type === 'drag' ? .02 : 0;
+    else {
+      const k = Math.min(sp / 22, 1);
+      body = Math.min(sp * .0026, .075) * SND[1]; hiss = k * k * .05 * SND[3]; carve = Math.min(S.carve * .0024, .08) * (S.snow === 1 ? .5 : 1);
+      // grains : leur cadence suit la vitesse et le mordant des carres
+      AU.gr = (AU.gr || 0) + (sp * SND[6] + S.carve * .04) * dt;
+      while (AU.gr > 1) { AU.gr -= 1; grain(SND[7] + Math.random() * (SND[8] - SND[7]), SND[9] * (.4 + Math.random() * .8) * Math.min(1, .3 + sp / 15), S.snow === 3 ? .008 : .02); }
+    }
   }
-  AU.ski.g.gain.setTargetAtTime(ski, t, .12); AU.ski.f.frequency.setTargetAtTime(f + sp * 10, t, .2);
-  AU.carve.g.gain.setTargetAtTime(carve, t, .06); AU.carve.f.frequency.setTargetAtTime(cf, t, .2);
+  AU.ski.g.gain.setTargetAtTime(body, t, .12); AU.ski.f.frequency.setTargetAtTime((SND[0] || 600) + sp * 8, t, .2);
+  AU.hiss.g.gain.setTargetAtTime(hiss, t, .1); AU.hiss.f.frequency.setTargetAtTime(SND[2] || 3000, t, .3);
+  AU.carve.g.gain.setTargetAtTime(carve, t, .05); AU.carve.f.frequency.setTargetAtTime((SND[4] || 1500) + S.carve * 2, t, .1); AU.carve.f.Q.setTargetAtTime(SND[5] || 1, t, .2);
 }
 // ---------- Personnages : skieur et habitants (même squelette) ----------
 // membre arrondi qui pend depuis son articulation
@@ -1122,6 +1211,7 @@ function poseSkier(k, p, dt) {
     if (p.sit) { s.position.set(sd * .12, hipY - .05, .42 + .4); s.rotation.set(-.15, 0, 0); return; }
     const sw = Math.sin(ph + (i ? Math.PI : 0)) * .3 * wa;
     s.position.set(sd * (.12 + (p.plow || 0) * .22), 0, sw); s.rotation.set(0, -sd * (p.plow || 0) * .24, -(p.lean || 0) * .4);
+    if (g > .01) { const K = p.grabK; if (K === 'u') s.rotation.x -= .55 * g; else if (K === 'b') s.rotation.x += .5 * g; else if (K === 'l') s.rotation.y -= sd * .45 * g; else if (K === 'r') s.rotation.y += sd * .3 * g; }
   });
   const tilt = p.sit ? -.1 : (p.ride ? -.2 : .12 + cr * .55) * (1 - wa) + wa * .06;
   k.torso.position.y = hipY + Math.abs(Math.sin(ph)) * .03 * wa; k.torso.rotation.x = tilt;
@@ -1132,7 +1222,7 @@ function poseSkier(k, p, dt) {
     if (p.walker) { sh = Math.sin(ph + (i ? 0 : Math.PI)) * .5 * wa; el = -.25 - .1 * wa; }
     if (p.ride && !p.sit && i === 0) { sh = -2.7; el = -.2; }
     if (p.sit) { sh = -.6; el = -.9; }
-    if (i === 0 && g > 0) { sh += (.35 - sh) * g; el += (-.1 - el) * g; }
+    if (i === (p.grabK === 'l' || p.grabK === 'b' ? 1 : 0) && g > 0) { sh += (.35 - sh) * g; el += (-.1 - el) * g; }
     A.sh.rotation.set(sh, 0, sd * (p.air ? .7 : wa ? .08 : .18));
     A.el.rotation.x = el;
     A.pole.rotation.x = (.35 - pl * .55) - (tilt + sh + el);
@@ -1321,6 +1411,10 @@ function poseVehicle() {
     Lg.forEach((l, i) => { l.hip.position.x = (i ? 1 : -1) * .2; l.hip.rotation.z = (i ? -1 : 1) * .2; });
     me.head.rotation.y = Math.PI / 2 * .8; // regarde vers l'avant
     A.forEach((a, i) => { a.sh.rotation.set(-.15, 0, (i ? 1 : -1) * .9); a.el.rotation.x = -.35; });
+    // grab : une main descend chercher la planche, la planche se tord un peu
+    const g = pp.grab, K = pp.grabK, bm = vehModels.board;
+    if (g > .01) { const i = K === 'b' || K === 'r' ? 0 : 1; A[i].sh.rotation.set(-.15 + .8 * g, 0, (i ? 1 : -1) * (.9 - .55 * g)); A[i].el.rotation.x = -.35 + .25 * g; }
+    if (bm) bm.rotation.set(K === 'u' ? -.3 * g : K === 'b' ? .3 * g : 0, 0, K === 'l' ? .22 * g : K === 'r' ? -.22 * g : 0);
     return;
   }
   if (v === 'luge') {
@@ -1594,6 +1688,7 @@ const smoke = makePts(300, 0xe9edf2), sml = new Float32Array(300); let smi = 0, 
 const flakes = makePts(reduce ? 1 : 1400, 0xffffff);
 for (let i = 0; i < flakes.N; i++) { flakes.P[i * 3] = (Math.random() - .5) * 140; flakes.P[i * 3 + 1] = Math.random() * 70; flakes.P[i * 3 + 2] = (Math.random() - .5) * 140; flakes.A[i] = .5 + Math.random() * .4; flakes.Z[i] = .12 + Math.random() * .16; }
 flakes.g.attributes.a.needsUpdate = flakes.g.attributes.sz.needsUpdate = true;
+const flakeA0 = flakes.A.slice(), flakeZ0 = flakes.Z.slice();
 function updateParticles(dt, fx, fy, fz) {
   for (let j = 0; j < spray.N; j++) {
     if (sl[j] <= 0) { spray.A[j] = 0; continue; }
@@ -1605,17 +1700,22 @@ function updateParticles(dt, fx, fy, fz) {
   }
   ['position', 'a', 'sz'].forEach(a => spray.g.attributes[a].needsUpdate = true);
   const t = performance.now() / 1000;
+  // rafales en tempête ; gros flocons lents ; poudre de diamant qui scintille dans l'air froid
+  const gust = wx.wind * (.75 + .35 * Math.sin(t * .6) * Math.sin(t * 1.7)), slow = (1 - wx.big * .6) * (1 - wx.dust * .88);
+  const big = 1 + wx.big * 2.6 - wx.dust * .3, dust = wx.dust;
   for (let i = 0; i < flakes.N; i++) {
     const o = i * 3;
-    flakes.P[o + 1] -= (1.3 + weather * 2.6 + (i % 7) * .12) * dt;
-    flakes.P[o] += (Math.sin(t * .7 + i) * .4 + weather * 9) * dt; flakes.P[o + 2] += weather * 3 * dt;
+    flakes.P[o + 1] -= (1.3 + weather * 2.6 + (i % 7) * .12) * slow * dt;
+    flakes.P[o] += (Math.sin(t * .7 + i) * (.4 + wx.big * .5) + gust * 12 + weather * 2) * dt; flakes.P[o + 2] += (gust * 4 + Math.cos(t * .5 + i * 1.3) * wx.big * .4) * dt;
+    flakes.Z[i] = flakeZ0[i] * big;
+    flakes.A[i] = dust > .02 ? flakeA0[i] * (1 - dust) + dust * (.15 + .85 * Math.pow(Math.max(0, Math.sin(t * 2.3 + i * 1.71)), 6)) : flakeA0[i];
     // les flocons restent dans une boîte autour de la caméra
     flakes.P[o] = fx + ((flakes.P[o] - fx + 70) % 140 + 140) % 140 - 70;
     flakes.P[o + 2] = fz + ((flakes.P[o + 2] - fz + 70) % 140 + 140) % 140 - 70;
     flakes.P[o + 1] = fy + ((flakes.P[o + 1] - fy + 10) % 70 + 70) % 70 - 10;
   }
-  flakes.g.attributes.position.needsUpdate = true;
-  flakes.g.setDrawRange(0, Math.round(flakes.N * (.15 + .85 * weather)));
+  flakes.g.attributes.position.needsUpdate = flakes.g.attributes.a.needsUpdate = flakes.g.attributes.sz.needsUpdate = true;
+  flakes.g.setDrawRange(0, Math.round(flakes.N * Math.min(1, .1 * (1 - wx.fog) + .9 * Math.max(weather * 1.1, dust * .8))));
   // fumée des cheminées proches
   smokeT -= dt;
   if (smokeT < 0) {
@@ -1643,7 +1743,7 @@ function step(dt) {
   const P = SNOW[S.snow], V = VEH[vehicle], M = V.motor;
   let sp0 = Math.hypot(S.vx, S.vz);
   // direction : plus vif à basse vitesse, plus posé en vitesse
-  const rate = S.air ? 6.2 : (2 + 1.2 * (1 - Math.min(sp0 / 20, 1))) * V.turn * (M ? clamp(sp0 / 4, .25, 1) : 1);
+  const rate = S.air ? 6.2 : (2 + 1.2 * (1 - Math.min(sp0 / 20, 1))) * V.turn * (M ? clamp(sp0 / 4, .25, 1) : 1) * (S.snow === 1 ? .8 : S.snow === 4 ? .85 : 1);
   let dh = ((keys.l ? 1 : 0) - (keys.r ? 1 : 0)) * rate * dt;
   if (held && !keys.l && !keys.r) {
     if (S.air) dh = Math.abs(ptrN) > .25 ? -Math.sign(ptrN) * rate * dt : 0;
@@ -1668,7 +1768,11 @@ function step(dt) {
       if (keys.u && Math.random() < sp0 * dt * 3) emit(2, S.x - dx * 1.4, S.y + .3, S.z - dz * 1.4, -dx * 3, 2, -dz * 3, 1.5);
     } else if (keys.u && Math.abs(vl) < (vehicle === 'luge' ? 4 : 7)) vl += (vehicle === 'luge' ? 2 : 3.5) * dt; // pousser
     let sp = Math.hypot(vl, nvt);
-    const dec = (P.mu * (V.mu || 1) + (keys.b && !M ? .42 : 0)) * G + P.lin * sp + DRAG * sp * sp;
+    // poudreuse : on s'enfonce quand on ralentit, on flotte quand on va vite
+    const bog = S.snow === 1 && !M ? .09 * (1 - clamp(sp / 9, 0, 1)) : 0;
+    const dec = (P.mu * (V.mu || 1) + bog + (keys.b && !M ? .42 : 0)) * G + P.lin * sp * (S.snow === 1 ? clamp(1.25 - sp / 30, .55, 1.25) : 1) + DRAG * sp * sp;
+    // croûte : la neige casse sous les skis, ça secoue
+    if (P.chatter && sp > 4 && Math.random() < sp * dt * .9) { S.h = wrap(S.h + (Math.random() - .5) * .07); pp.crouch = Math.min(1, pp.crouch + .12); }
     const f = sp > 1e-4 ? Math.max(0, sp - dec * dt) / sp : 0;
     vl *= f; vt = nvt * f; sp *= f;
     S.vx = dx * vl + dz * vt; S.vz = dz * vl - dx * vt;
@@ -1678,8 +1782,11 @@ function step(dt) {
     if (keys.jump) { S.vy += 5.6; takeoff(); sfx.jump(); }
   } else {
     S.airT += dt; S.spin += Math.abs(dh);
-    const fl = ((keys.b ? 1 : 0) - (keys.u ? 1 : 0)) * 5.2 * dt; S.pitch += fl; S.flip += fl;
-    if (keys.g) S.grabT += dt;
+    if (keys.g && !S.grabK) S.grabK = grabKind();
+    const fl = keys.g ? 0 : ((keys.b ? 1 : 0) - (keys.u ? 1 : 0)) * 5.2 * dt; S.pitch += fl; S.flip += fl;
+    if (keys.g) { S.grabT += dt; (S.grabs ||= {})[S.grabK] = (S.grabs[S.grabK] || 0) + dt; } else S.grabK = null;
+    // sans rotation demandée, le corps se remet doucement à plat pour la réception
+    if (!fl && S.airT > .25) { const tgt = Math.round(S.pitch / (Math.PI * 2)) * Math.PI * 2; S.pitch += (tgt - S.pitch) * (1 - Math.exp(-2.5 * dt)); }
     const sp = Math.hypot(S.vx, S.vz), d = Math.max(0, 1 - DRAG * .6 * sp * dt);
     S.vx *= d; S.vz *= d;
   }
@@ -1737,7 +1844,13 @@ function flyStep(dt) {
   S.y = Math.max(H(S.x, S.z), S.y + ((flyUp ? 1 : 0) - (keys.g ? 1 : 0)) * 20 * dt);
   S.air = S.y > H(S.x, S.z) + .2; keys.jump = false;
 }
-function takeoff() { S.air = true; S.spin = 0; S.airT = 0; S.pitch = 0; S.flip = 0; S.grabT = 0; }
+function takeoff() { S.air = true; S.spin = 0; S.airT = 0; S.pitch = 0; S.flip = 0; S.grabT = 0; S.grabK = null; S.grabs = {}; S.spinDir = 0; }
+// figure attrapée selon la direction tenue au moment du grab
+const GRABS = {
+  board: { n: ['Indy', 100], u: ['Nose grab', 110], b: ['Tail grab', 110], l: ['Melon', 140], r: ['Stalefish', 150] },
+  ski: { n: ['Mute', 100], u: ['Nose grab', 110], b: ['Tail grab', 110], l: ['Japan', 150], r: ['Safety', 120] },
+};
+function grabKind() { return keys.u ? 'u' : keys.b ? 'b' : keys.l ? 'l' : keys.r ? 'r' : 'n'; }
 function land(x, z, yt) {
   S.y = yt; S.air = false; S.brk = true; pp.crouch = Math.max(pp.crouch, .85);
   // on retire la composante de vitesse qui rentre dans la pente
@@ -1747,17 +1860,22 @@ function land(x, z, yt) {
   if (vn < 0) { S.vx -= vn * nx; S.vy -= vn * ny; S.vz -= vn * nz; }
   const sp = Math.hypot(S.vx, S.vz), diff = Math.abs(wrap(Math.atan2(S.vx, S.vz) - S.h));
   emit(Math.min(40, 8 + Math.abs(vn) * 3), x, yt, z, S.vx * .3, 2 + Math.abs(vn) * .2, S.vz * .3, 4);
-  if (vn < -19) return crash('Réception trop dure');
-  if (sp > 6 && diff > 1.35) return crash('Réception de travers');
-  if (Math.abs(wrap(S.pitch)) > .8) return crash('Rotation ratée');
+  if (vn < -26) return crash('Réception trop dure');
+  // en arrière : on retombe en switch, c'est permis ; seul le vrai travers fait tomber
+  const sw = sp > 3 && diff > 2.1;
+  if (sp > 9 && diff > 1.55 && diff <= 2.1) return crash('Réception de travers');
+  if (Math.abs(wrap(S.pitch)) > 1.15) return crash('Rotation ratée');
   S.pitch = 0;
   sfx.land(clamp(-vn / 15, 0, 1));
-  if (diff < 1.35) S.h = wrap(S.h + wrap(Math.atan2(S.vx, S.vz) - S.h) * .7);
-  const turns = Math.floor((S.spin + .7) / (Math.PI * 2)), flips = Math.floor((Math.abs(S.flip) + .8) / (Math.PI * 2));
+  const vh = Math.atan2(S.vx, S.vz);
+  S.h = sw ? vh : wrap(S.h + wrap(vh - S.h) * .85);
+  const halves = Math.floor((S.spin + .6) / Math.PI), flips = Math.floor((Math.abs(S.flip) + 1) / (Math.PI * 2)), turns = Math.floor(halves / 2);
   let pts = 0; const parts = [];
   if (flips) { pts += flips * 400; parts.push((S.flip < 0 ? 'Backflip' : 'Frontflip') + (flips > 1 ? ' x' + flips : '')); }
-  if (turns) { pts += turns * 250; parts.push(turns * 360 + '°'); }
-  if (S.grabT > .25) { pts += 100 + Math.round(S.grabT * 150); parts.push('Grab'); }
+  if (halves) { pts += halves * 125; parts.push(halves * 180 + '°'); }
+  const GT = GRABS[vehicle === 'board' ? 'board' : 'ski'];
+  for (const [k, t] of Object.entries(S.grabs || {})) if (t > .2 && GT[k]) { pts += GT[k][1] + Math.round(t * 150); parts.push(GT[k][0]); }
+  if (sw) { pts += 150; parts.push('Switch'); }
   if (S.airT > 1.15) { pts += Math.round(S.airT * 60); if (!parts.length) parts.push('Envolée'); }
   if (flips) unlock(S.flip < 0 ? 'backflip' : 'frontflip');
   if (turns >= 2) unlock('720');
@@ -1822,7 +1940,7 @@ function fishPress() {
     const cm = Math.round(sp[1] + (sp[2] - sp[1]) * Math.pow(Math.random(), 1.6));
     const e = carnet[sp[0]] = carnet[sp[0]] || { n: 0, best: 0 }; e.n++; const rec = cm > e.best; e.best = Math.max(e.best, cm);
     try { localStorage.setItem('hp-carnet', JSON.stringify(carnet)); } catch (_) {}
-    toast(sp[0] + ' · ' + cm + ' cm', rec ? 'Nouveau record au carnet !' : 'Ajouté au carnet de pêche');
+    toast(sp[0] + ' · ' + cm + ' cm', rec ? 'Nouveau record au carnet !' : 'Ajouté au carnet de pêche'); showCatch(sp[0], cm);
     sfx.trick(rec ? 4 : 2); renderCarnet();
     F.phase = 'cast'; F.t = 0; F.wait = 2 + Math.random() * 5;
   } else stopFishing();
@@ -1872,7 +1990,7 @@ function updateSkier(dt) {
   pp.crouch += (crouch - pp.crouch) * kk;
   pp.plow += ((keys.b && !S.air && !S.ride ? 1 : 0) - pp.plow) * kk;
   pp.lean = me.body.rotation.z; pp.air = S.air; pp.ride = !!S.ride; pp.sit = !!S.ride && S.ride.type === 'chair';
-  pp.grab += ((S.air && keys.g ? 1 : 0) - pp.grab) * (1 - Math.exp(-12 * dt));
+  pp.grab += ((S.air && keys.g ? 1 : 0) - pp.grab) * (1 - Math.exp(-12 * dt)); if (S.grabK) pp.grabK = S.grabK;
   // planter le bâton intérieur à chaque changement de virage
   const ts = Math.abs(S.turn) > .4 ? Math.sign(S.turn) : 0;
   if (ts && ts !== me.lastTurn && sp > 5 && !S.air) me.plant[ts > 0 ? 1 : 0] = 1;
@@ -1987,7 +2105,7 @@ function buildMapRows(n) {
       const lk = lakeAt(x, z);
       if (lk && lk.d < 1) c = lk.L.ice ? [182, 214, 238] : [92, 178, 196];
       else if (steep > .75) c = [176, 180, 188];
-      else if (forestAt(x, z, y) > .18) c = treeKind(x, z, y) ? [196, 150, 82] : [92, 132, 112];
+      else if (forestAt(x, z, y) > .18) c = treeKind(x, z, y) === 1 ? [196, 150, 82] : [92, 132, 112];
       if (nearVillage(x, z, -15) && !(lk && lk.d < 1)) c = [236, 226, 212];
       const o = (mapRow * MAPN + i) * 4, alt = clamp(1.04 - y / 1400, .8, 1.04);
       mapImgData.data[o] = clamp(c[0] * shade * alt, 0, 255); mapImgData.data[o + 1] = clamp(c[1] * shade * alt, 0, 255); mapImgData.data[o + 2] = clamp(c[2] * shade * alt, 0, 255); mapImgData.data[o + 3] = 255;
@@ -2238,10 +2356,37 @@ function ambienceStep(dt) {
 // ---------- Snowpark : tremplins, rails et box ----------
 const parkAt = (s, w) => ({ x: PARK.x + PARK.dx * s - PARK.dz * w, z: PARK.z + PARK.dz * s + PARK.dx * w });
 const PARK_K = [[28, 0, 2.2, 10], [88, 0, 3.4, 14], [158, -7, 3.4, 14], [158, 9, 2.2, 10]].map(([s, w, h, len]) => ({ ...parkAt(s, w), dx: PARK.dx, dz: PARK.dz, h, len }));
-const RAILS = [[55, 0, 12, .9, .12, 'Rail'], [120, -8, 12, .7, .6, 'Box'], [120, 8, 14, 1, .12, 'Rail'], [195, 0, 18, 1, .12, 'Long rail']].map(([s, w, len, h, wd, name]) => {
-  const a = parkAt(s, w), b = parkAt(s + len, w);
-  return { a, b, len, h, w: wd, name, ya: H0(a.x, a.z) + h, yb: H0(b.x, b.z) + h };
-});
+// rails : suites de segments (droits, coudés, arc-en-ciel), box et troncs couchés
+const RAILS = [];
+function addRail(pts, w, name, kind = 'rail') {
+  let prev = null;
+  for (let i = 0; i < pts.length - 1; i++) {
+    const a = pts[i], b = pts[i + 1], r = { a, b, len: Math.hypot(b.x - a.x, b.z - a.z), w, name, kind, ya: a.y, yb: b.y };
+    if (prev) { prev.next = r; r.prev = prev; }
+    RAILS.push(r); prev = r;
+  }
+}
+const pk = (s, w, h) => { const p = parkAt(s, w); p.y = H0(p.x, p.z) + h; return p; };
+for (const [s, w, len, h, wd, name] of [[55, 0, 12, .9, .12, 'Rail'], [120, -8, 12, .7, .6, 'Box'], [120, 8, 14, 1, .12, 'Rail'], [195, 0, 18, 1, .12, 'Long rail'], [60, -12, 12, .6, .9, 'Box large']])
+  addRail([pk(s, w, h), pk(s + len, w, h)], wd, name, wd > .3 ? 'box' : 'rail');
+{ // rail coudé : plat, descente, plat
+  const p0 = pk(170, -10, 1), p1 = pk(175, -10, 0); p1.y = p0.y; const p2 = pk(183, -10, .9), p3 = pk(188, -10, 0); p3.y = Math.max(p2.y, H0(p3.x, p3.z) + .5);
+  addRail([p0, p1, p2, p3], .12, 'Rail coudé');
+}
+{ // arc-en-ciel
+  const pts = []; for (let i = 0; i <= 8; i++) { const t = i / 8, p = pk(170 + t * 13, 10, .7 + Math.sin(Math.PI * t) * 1.2); pts.push(p); }
+  addRail(pts, .12, 'Arc-en-ciel');
+}
+// troncs couchés au bord des pistes
+for (const [pi, P] of PISTES.entries()) for (const f of [.28, .52, .76]) {
+  const i = Math.floor(P.pts.length * f), a = P.pts[i], b = P.pts[Math.min(i + 3, P.pts.length - 1)], l = Math.hypot(b.x - a.x, b.z - a.z) || 1, ux = (b.x - a.x) / l, uz = (b.z - a.z) / l;
+  const sd = (pi + Math.round(f * 4)) % 2 ? 1 : -1, cx = a.x - uz * sd * (PISTE_W + 3), cz = a.z + ux * sd * (PISTE_W + 3);
+  const e0 = { x: cx - ux * 3.5, z: cz - uz * 3.5 }, e1 = { x: cx + ux * 3.5, z: cz + uz * 3.5 };
+  if ([e0, e1].some(e => lakeAt(e.x, e.z)?.d < 1.3 || nearLift(e.x, e.z, 8) || nearVillage(e.x, e.z, 5) || statics.some(s => Math.hypot(s.x - e.x, s.z - e.z) < s.r + 2))) continue;
+  e0.y = H0(e0.x, e0.z) + .42; e1.y = H0(e1.x, e1.z) + .42;
+  if (Math.abs(e1.y - e0.y) > 2.2) continue; // pas de tronc sur une pente trop raide
+  addRail([e0, e1], .28, 'Tronc', 'log');
+}
 // les tremplins du park s'ajoutent au relief (on enveloppe kick)
 const kickBase = kick;
 kick = function (x, z) {
@@ -2256,12 +2401,19 @@ kick = function (x, z) {
 };
 {
   const steel = mat(0xc9ced6, { metalness: .85, roughness: .25 }), dark = mat(0x2a2f38);
+  const bark = mat(0x6a4a32, { roughness: .95 }), cut = mat(0xc9a06e, { roughness: .9 }), boxM = mat(0xd8dde4, { metalness: .5, roughness: .4 });
   for (const r of RAILS) {
-    const g = new THREE.Group(), dx = r.b.x - r.a.x, dz = r.b.z - r.a.z, dy = r.yb - r.ya, L3 = Math.hypot(dx, dy, dz);
-    const bar = r.w > .3 ? new THREE.Mesh(new THREE.BoxGeometry(r.w * 2, .12, L3), mat(0xd8dde4, { metalness: .5, roughness: .4 })) : new THREE.Mesh(new THREE.CylinderGeometry(.06, .06, L3, 10).rotateX(Math.PI / 2), steel);
-    bar.position.set((r.a.x + r.b.x) / 2, (r.ya + r.yb) / 2, (r.a.z + r.b.z) / 2);
-    bar.lookAt(r.b.x, r.yb, r.b.z); bar.castShadow = true; scene.add(bar);
-    for (let f = 0; f <= 1.001; f += .25) { const x = r.a.x + dx * f, z = r.a.z + dz * f, y0 = H(x, z), p = new THREE.Mesh(new THREE.CylinderGeometry(.05, .05, r.ya + dy * f - y0, 6), dark); p.position.set(x, (y0 + r.ya + dy * f) / 2, z); scene.add(p); }
+    const dx = r.b.x - r.a.x, dz = r.b.z - r.a.z, dy = r.yb - r.ya, L3 = Math.hypot(dx, dy, dz);
+    const geo = r.kind === 'box' ? new THREE.BoxGeometry(r.w * 2, .12, L3) : r.kind === 'log' ? new THREE.CylinderGeometry(.3, .34, L3, 9).rotateX(Math.PI / 2) : new THREE.CylinderGeometry(.06, .06, L3 + .04, 10).rotateX(Math.PI / 2);
+    const bar = new THREE.Mesh(geo, r.kind === 'box' ? boxM : r.kind === 'log' ? bark : steel);
+    bar.position.set((r.a.x + r.b.x) / 2, (r.ya + r.yb) / 2 - (r.kind === 'log' ? .25 : 0), (r.a.z + r.b.z) / 2);
+    bar.lookAt(r.b.x, r.yb - (r.kind === 'log' ? .25 : 0), r.b.z); bar.castShadow = true; scene.add(bar);
+    if (r.kind === 'log') {
+      for (const [p, sg] of [[r.a, -1], [r.b, 1]]) { const c = new THREE.Mesh(new THREE.CircleGeometry(.3, 9), cut); c.position.copy(bar.position).addScaledVector(new THREE.Vector3(dx, dy, dz).normalize(), sg * L3 / 2 * 1.001); c.lookAt(c.position.x + dx * sg, c.position.y + dy * sg, c.position.z + dz * sg); scene.add(c); }
+      const snow = new THREE.Mesh(new THREE.BoxGeometry(.32, .08, L3 * .9), mSnowCap); snow.position.copy(bar.position); snow.position.y += .3; snow.quaternion.copy(bar.quaternion); scene.add(snow);
+      continue;
+    }
+    for (let f = 0; f <= 1.001; f += r.len > 8 ? .25 : .5) { const x = r.a.x + dx * f, z = r.a.z + dz * f, y0 = H(x, z), hh = r.ya + dy * f - y0; if (hh < .1) continue; const p = new THREE.Mesh(new THREE.CylinderGeometry(.05, .05, hh, 6), dark); p.position.set(x, (y0 + r.ya + dy * f) / 2, z); scene.add(p); }
   }
   const lips = PARK_K.flatMap(K => [-5, 5].map(s => ({ x: K.x - K.dz * s, z: K.z + K.dx * s })));
   scene.add(instanced(geoPole, mOrange, lips, (o, t) => { o.position.set(t.x, H(t.x, t.z) - .1, t.z); o.rotation.set(0, 0, 0); o.scale.setScalar(1); }), instanced(geoFlag, mOrange, lips, (o, t) => { o.position.set(t.x, H(t.x, t.z) - .1, t.z); o.rotation.set(0, Math.atan2(PARK.dx, PARK.dz), 0); o.scale.setScalar(1); }));
@@ -2270,31 +2422,41 @@ kick = function (x, z) {
 TPS.push({ name: 'Snowpark', ...parkAt(-14, 0) });
 // glisse sur rail
 function tryGrind() {
-  if (S.grind || S.ride) return false;
+  if (S.grind || S.ride || S.para) return false;
   for (const r of RAILS) {
-    const dx = r.b.x - r.a.x, dz = r.b.z - r.a.z, u = ((S.x - r.a.x) * dx + (S.z - r.a.z) * dz) / (r.len * r.len) * r.len;
-    if (u < .3 || u > r.len - .3) continue;
+    if (Math.abs(S.x - r.a.x) > r.len + 3 && Math.abs(S.x - r.b.x) > r.len + 3) continue;
+    const dx = r.b.x - r.a.x, dz = r.b.z - r.a.z, u = ((S.x - r.a.x) * dx + (S.z - r.a.z) * dz) / r.len;
+    if (u < (r.prev ? -.05 : .3) || u > r.len - (r.next ? -.05 : .3)) continue;
     const w = Math.abs(((S.x - r.a.x) * -dz + (S.z - r.a.z) * dx) / r.len), top = r.ya + (r.yb - r.ya) * u / r.len;
     if (w < r.w + .45 && S.y > top - .5 && S.y < top + .9 && S.vy <= 1) {
       const v = (S.vx * dx + S.vz * dz) / r.len;
       if (Math.abs(v) < 2) continue;
-      S.grind = { r, u, v, d: 0 }; S.air = false; S.vy = 0; sfx.clank(); return true;
+      S.grind = { r, u, v, d: 0, t: { f: 0, s: 0, p: 0 } }; S.air = false; S.vy = 0; sfx.clank(); return true;
     }
   }
   return false;
 }
+const GRIND_N = { board: { f: '50-50', s: 'Boardslide', p: 'Nose press' }, ski: { f: 'Slide', s: 'Slide de travers', p: 'Press' } };
 function grindStep(dt) {
-  const gr = S.grind, r = gr.r, slope = (r.ya - r.yb) / r.len;
-  gr.v += (slope * G * GRAV - Math.sign(gr.v) * .4) * dt; gr.u += gr.v * dt; gr.d += Math.abs(gr.v * dt);
+  const gr = S.grind; let r = gr.r;
+  const slope = (r.ya - r.yb) / r.len;
+  gr.v += (slope * G * GRAV - Math.sign(gr.v) * (r.kind === 'log' ? .9 : .4)) * dt; gr.u += gr.v * dt; gr.d += Math.abs(gr.v * dt);
+  // passage au segment suivant (coudes, arc-en-ciel)
+  if (gr.u > r.len && r.next) { gr.u -= r.len; r = gr.r = r.next; } else if (gr.u < 0 && r.prev) { r = gr.r = r.prev; gr.u += r.len; }
   S.h = wrap(S.h + ((keys.l ? 1 : 0) - (keys.r ? 1 : 0)) * 4 * dt);
-  const dx = (r.b.x - r.a.x) / r.len, dz = (r.b.z - r.a.z) / r.len;
-  S.x = r.a.x + dx * gr.u; S.z = r.a.z + dz * gr.u; S.y = r.ya + (r.yb - r.ya) * gr.u / r.len + .06;
+  const dx = (r.b.x - r.a.x) / r.len, dz = (r.b.z - r.a.z) / r.len, rh = Math.atan2(dx, dz);
+  const ang = Math.abs(wrap(S.h - rh)), side = Math.min(ang, Math.PI - ang);
+  gr.t[keys.g ? 'p' : side > .8 ? 's' : 'f'] += dt;
+  S.x = r.a.x + dx * clamp(gr.u, 0, r.len); S.z = r.a.z + dz * clamp(gr.u, 0, r.len); S.y = r.ya + (r.yb - r.ya) * clamp(gr.u, 0, r.len) / r.len + (r.kind === 'log' ? .08 : .06);
   S.vx = dx * gr.v; S.vz = dz * gr.v;
   if (Math.random() < .3) emit(1, S.x, S.y, S.z, 0, 1, 0, 1.5);
   if (gr.u > r.len || gr.u < 0 || keys.jump || Math.abs(gr.v) < .8) {
-    const pts = Math.round(gr.d * 12);
+    const st = Object.entries(gr.t).sort((a, b) => b[1] - a[1])[0][0], nm = GRIND_N[vehicle === 'board' ? 'board' : 'ski'][st];
+    const pts = Math.round(gr.d * 12 * (st === 's' ? 1.5 : st === 'p' ? 1.3 : 1) * (r.kind === 'log' ? 1.2 : 1));
+    // on ressort dans l'axe de la glisse pour une réception propre
+    S.h = Math.abs(wrap(S.h - Math.atan2(S.vx, S.vz))) < Math.PI / 2 ? Math.atan2(S.vx, S.vz) : wrap(Math.atan2(S.vx, S.vz) + Math.PI);
     S.grind = null; S.vy = keys.jump ? 5 : -(r.yb - r.ya) / r.len * gr.v; keys.jump = false; takeoff();
-    if (pts > 20) { S.tricks += pts; toast(r.name + ' · ' + gr.d.toFixed(1) + ' m', '+' + pts); sfx.trick(2); }
+    if (pts > 20) { S.tricks += pts; toast(nm + ' · ' + r.name + ' · ' + gr.d.toFixed(1) + ' m', '+' + pts); sfx.trick(2); }
     unlock('grind', gr.d);
   }
 }
@@ -2747,6 +2909,79 @@ function postRender() {
   u.speed.value += ((state === 'play' && !S.ride ? clamp((Math.hypot(S.vx, S.vz) - 14) / 18, 0, 1) : 0) - u.speed.value) * .1;
   pass(POST.comp, null);
 }
+// ---------- Poissons modelés : corps profilé, nageoires, couleurs et motifs par espèce ----------
+const FISH_LOOK = {
+  'Omble chevalier': { back: 0x3e5246, side: 0x8f9c88, belly: 0xe8743a, spots: 0xf3e6c8, fin: 0xd85a2a },
+  'Corégone': { back: 0x50667e, side: 0xc6d0da, belly: 0xf2f4f6, fin: 0x9aa8b6, h: .18 },
+  'Truite de lac': { back: 0x5a5a48, side: 0xa8a690, belly: 0xe9e4d6, spots: 0x2a2620, fin: 0x8a8470 },
+  'Lotte': { len: 1.25, h: .14, back: 0x4a3e2a, side: 0x7a6a48, belly: 0xc9b88e, spots: 0x2a2216, fin: 0x5a4a30, longFin: true },
+  'Truite arc-en-ciel': { back: 0x56603a, side: 0xc0c4b4, band: 0xe07a8a, belly: 0xf0eee6, spots: 0x202018, fin: 0xb0a088 },
+  'Perche': { back: 0x40582a, side: 0xb8b048, belly: 0xece4c0, bars: 0x26321a, fin: 0xe2602a, h: .24, spiky: true },
+  'Brochet': { len: 1.4, h: .15, back: 0x34482c, side: 0x7a8a48, belly: 0xe6e2c4, spots: 0xd8d8a0, fin: 0x8a7040, pike: true },
+  'Truite dorée': { back: 0xa8862a, side: 0xf0c040, belly: 0xfaf0c8, band: 0xe88a3a, spots: 0x3a2a10, fin: 0xe0a040 },
+};
+function fishGeo(name) {
+  const F = FISH_LOOK[name], Lf = F.len || 1, hh = F.h || .2, cB = new THREE.Color(F.back), cS = new THREE.Color(F.side), cL = new THREE.Color(F.belly), cF = new THREE.Color(F.fin);
+  const prof = [];
+  for (let i = 0; i <= 18; i++) {
+    const t = i / 18; let r = hh * Math.pow(Math.sin(Math.PI * Math.pow(t, F.pike ? .7 : .85)), .75);
+    if (F.pike && t > .75) r *= 1 - (t - .75) * 1.6; // museau en bec de canard
+    prof.push(new THREE.Vector2(Math.max(r, t < .2 ? hh * .16 : .003), (t - .5) * Lf));
+  }
+  const body = new THREE.LatheGeometry(prof, 16).rotateX(Math.PI / 2).scale(.5, 1, 1).toNonIndexed();
+  const P = body.attributes.position, col = new Float32Array(P.count * 3), c = new THREE.Color();
+  for (let i = 0; i < P.count; i++) {
+    const x = P.getX(i), y = P.getY(i), z = P.getZ(i), yn = y / hh, zn = z / Lf;
+    c.copy(cL).lerp(cS, sm((yn + .55) / .45)).lerp(cB, sm((yn - .15) / .45));
+    if (F.band && Math.abs(yn - .02) < .2) c.lerp(new THREE.Color(F.band), .7 * (1 - Math.abs(yn - .02) / .2));
+    if (F.bars && yn > -.35 && Math.sin(zn * Math.PI * 12) > .45 && zn < .3) c.lerp(new THREE.Color(F.bars), .75);
+    if (F.spots && yn > -.25 && hash(Math.floor(zn * 34) + 7, Math.floor((Math.atan2(y, x) + 4) * 6)) > .8) c.lerp(new THREE.Color(F.spots), .8);
+    if (zn > .3 && yn < .3) c.multiplyScalar(.9); // joue un peu plus sombre
+    col[i * 3] = c.r; col[i * 3 + 1] = c.g; col[i * 3 + 2] = c.b;
+  }
+  body.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  const fin = (pts, tx, ty, tz, rx = 0) => { const s = new THREE.Shape(); s.moveTo(pts[0][0], pts[0][1]); for (const p of pts.slice(1)) s.lineTo(p[0], p[1]); return new THREE.ShapeGeometry(s).rotateY(-Math.PI / 2).rotateZ(rx).translate(tx, ty, tz); };
+  const parts = [[body, null],
+    [fin([[0, 0], [-.2 * Lf, .17], [-.13 * Lf, 0], [-.2 * Lf, -.17], [0, 0]], 0, 0, -.47 * Lf), cF],
+    [fin(F.longFin ? [[-.4 * Lf, 0], [.05, 0], [0, .06], [-.35 * Lf, .05]] : F.spiky ? [[-.05, 0], [.2, 0], [.17, .13], [.12, .05], [.07, .14], [.02, .05], [-.02, .1]] : [[-.08, 0], [.12, 0], [.02, .12]], 0, hh * .86, 0), cF],
+    [fin([[-.15, 0], [.02, 0], [-.1, -.08]], 0, -hh * .82, 0), cF],
+  ];
+  for (const sd of [-1, 1]) {
+    parts.push([fin([[0, 0], [-.12, -.02], [-.08, -.07]], sd * hh * .24, -hh * .4, .22 * Lf), cF]);
+    parts.push([new THREE.SphereGeometry(hh * .13, 8, 6).translate(sd * hh * .36, hh * .25, .36 * Lf), 0x111111]);
+  }
+  const pos = [], nor = [], cc = [];
+  for (const [g0, hex] of parts) {
+    const g = g0.index ? g0.toNonIndexed() : g0; g.computeVertexNormals();
+    pos.push(...g.attributes.position.array); nor.push(...g.attributes.normal.array);
+    if (hex == null) cc.push(...g.attributes.color.array);
+    else { const k = new THREE.Color(hex); for (let i = 0; i < g.attributes.position.count; i++) cc.push(k.r, k.g, k.b); }
+  }
+  const out = new THREE.BufferGeometry();
+  out.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); out.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3)); out.setAttribute('color', new THREE.Float32BufferAttribute(cc, 3));
+  out.scale(1 / Lf, 1 / Lf, 1 / Lf); // longueur 1 : la taille vient de l'échelle
+  return out;
+}
+const mFish = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .35, metalness: .15, side: THREE.DoubleSide });
+const FISH_GEO = {}; const fishG = n => FISH_GEO[n] || (FISH_GEO[n] = fishGeo(n));
+// bancs : deux espèces par lac, de vrais poissons au lieu de galets
+for (const sc of fishSchools) {
+  const pool = FISH[sc.L.ice ? 'glace' : 'eau'], a = pool[0][0], b = pool[1 + (LAKES.indexOf(sc.L) % (pool.length - 1))][0];
+  scene.remove(sc.im);
+  sc.ims = [a, b].map((n, k) => { const im = new THREE.InstancedMesh(fishG(n), mFish, Math.ceil(sc.n / 2)); im.frustumCulled = false; scene.add(im); return im; });
+}
+// la prise : le poisson apparaît dans les mains, il frétille quelques secondes
+const caught = { m: new THREE.Mesh(fishG('Perche'), mFish), t: 0 };
+caught.m.castShadow = true; caught.m.visible = false; scene.add(caught.m);
+function showCatch(name, cm) { caught.m.geometry = fishG(name); caught.m.scale.setScalar(clamp(cm / 100, .15, 1.1) * 1.55); caught.t = 3.5; caught.m.visible = true; }
+function catchStep(dt, t) {
+  if (caught.t <= 0) return;
+  caught.t -= dt; caught.m.visible = caught.t > 0 && state === 'play';
+  const fx = Math.sin(S.h), fz = Math.cos(S.h);
+  // tenu à bout de bras sur le côté, de profil pour la caméra
+  caught.m.position.set(S.x + fx * .35 + fz * 1.1, S.y + 1.75 + Math.sin(t * 3) * .05, S.z + fz * .35 - fx * 1.1);
+  caught.m.rotation.set(0, S.h + Math.sin(t * 14) * .25 * Math.min(1, caught.t), Math.sin(t * 9) * .1);
+}
 // ---------- Menu : onglets, réglages ----------
 const tabs = { tabPlay: 'subKeys', tabOnline: 'subOnline', tabDefis: 'subDefis', tabFish: 'subFish', tabSet: 'subSet' };
 for (const [b, sub] of Object.entries(tabs)) $(b).addEventListener('click', () => {
@@ -2761,8 +2996,8 @@ function applyQuality(q) {
   R.setPixelRatio(q === 'high' ? Math.min(devicePixelRatio, 1.75) : 1);
   sun.castShadow = q === 'high';
   flakes.o.visible = q === 'high';
-  CH_R = q === 'high' ? 400 : 300; NPC_R = q === 'high' ? 220 : 120;
-  scene.fog.far = q === 'high' ? 560 : 380;
+  CH_R = q === 'high' ? 640 : 330; NPC_R = q === 'high' ? 220 : 120;
+  scene.fog.far = q === 'high' ? 700 : 400;
   for (const b of $('quality').children) b.setAttribute('aria-pressed', String(b.dataset.q === q));
   resize();
 }
@@ -3036,7 +3271,7 @@ function frame(t) {
   else if (state === 'crash') crashStep(dt);
   updateChunks(S.x, S.z, false);
   updateLifts(t / 1000);
-  updateFish(t / 1000); updateFires(t / 1000); flakesStep(t / 1000); slalomStep(dt); ghostStep(dt); fireworksStep(dt); snowmenStep(dt); paraVisual(dt); dogStep(dt, t / 1000); radarStep(dt); sleighStep(dt, t / 1000); ambienceStep(dt);
+  updateFish(t / 1000); updateFires(t / 1000); flakesStep(t / 1000); slalomStep(dt); ghostStep(dt); fireworksStep(dt); snowmenStep(dt); paraVisual(dt); dogStep(dt, t / 1000); radarStep(dt); catchStep(dt, t / 1000); sleighStep(dt, t / 1000); ambienceStep(dt);
   updateAnimals(dt); updateBirds(t / 1000); achievementsStep(dt);
   updateVillagers(dt); updateNpcSkiers(dt);
   if (mapRow < MAPN) buildMapRows(6);
