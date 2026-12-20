@@ -1677,7 +1677,7 @@ function makePts(N, color) {
   g.setAttribute('sz', new THREE.BufferAttribute(Z, 1));
   const m = new THREE.ShaderMaterial({
     uniforms: { c: { value: new THREE.Color(color) }, k: { value: 600 } }, transparent: true, depthWrite: false,
-    vertexShader: 'attribute float a;attribute float sz;uniform float k;varying float va;void main(){va=a;vec4 mv=modelViewMatrix*vec4(position,1.);gl_PointSize=sz*k/-mv.z;gl_Position=projectionMatrix*mv;}',
+    vertexShader: 'attribute float a;attribute float sz;uniform float k;varying float va;void main(){vec4 mv=modelViewMatrix*vec4(position,1.);va=a*smoothstep(1.2,4.5,-mv.z);gl_PointSize=min(sz*k/-mv.z,40.);gl_Position=projectionMatrix*mv;}',
     fragmentShader: 'uniform vec3 c;varying float va;void main(){float d=length(gl_PointCoord-.5);if(d>.5)discard;gl_FragColor=vec4(c,va*smoothstep(.5,.15,d));}',
   });
   const o = new THREE.Points(g, m); o.frustumCulled = false; o.renderOrder = 2; scene.add(o);
@@ -2843,36 +2843,6 @@ function paraVisual(dt) {
   if (!para.visible) return;
   para.position.set(S.x, S.y, S.z); para.rotation.set(0, S.h, 0); para.rotateZ(clamp(-S.turn * .35, -.4, .4));
 }
-// ---------- Moka, le chien qui te suit ----------
-const dog = { x: 0, z: 0, h: 0, ph: 0, bark: 0, k: new THREE.Group(), legs: [] };
-{
-  const fur = mat(0x8a5a36, { roughness: .9 }), light = mat(0xf0e2cc, { roughness: .9 }), dark = mat(0x22180f), red = mat(0xd8323c);
-  const m = (geo, mt, x, y, z, p = dog.k) => { const o = new THREE.Mesh(geo, mt); o.position.set(x, y, z); o.castShadow = true; p.add(o); return o; };
-  m(new THREE.BoxGeometry(.34, .32, .8), fur, 0, .55, 0); m(new THREE.BoxGeometry(.3, .14, .6), light, 0, .4, .02);
-  const head = new THREE.Group(); head.position.set(0, .8, .45); dog.k.add(head); dog.head = head;
-  m(new THREE.BoxGeometry(.3, .28, .3), fur, 0, 0, 0, head); m(new THREE.BoxGeometry(.18, .14, .22), light, 0, -.06, .22, head); m(new THREE.BoxGeometry(.07, .06, .05), dark, 0, -.01, .34, head);
-  for (const s of [-1, 1]) { m(new THREE.BoxGeometry(.08, .16, .05), fur, s * .1, .2, -.04, head).rotation.z = s * .25; m(new THREE.BoxGeometry(.04, .04, .02), dark, s * .08, .05, .15, head); }
-  m(new THREE.TorusGeometry(.15, .03, 6, 14).rotateX(Math.PI / 2), red, 0, .66, .38).rotation.x = .3;
-  dog.tail = m(new THREE.BoxGeometry(.07, .07, .32), fur, 0, .72, -.5); dog.tail.rotation.x = .7;
-  for (const [x, z] of [[-.11, .28], [.11, .28], [-.11, -.28], [.11, -.28]]) { const l = new THREE.Group(); l.position.set(x, .45, z); dog.k.add(l); m(new THREE.BoxGeometry(.09, .42, .09), fur, 0, -.2, 0, l); dog.legs.push(l); }
-  dog.k.scale.setScalar(1.3); scene.add(dog.k);
-}
-function bark() { burst('bandpass', 700, .09, .35, 420); setTimeout(() => burst('bandpass', 650, .08, .3, 380), 140); }
-function dogStep(dt, t) {
-  const fw = S.ride || S.para ? 0 : 1, tx = S.x - Math.sin(S.h) * 1.5 * fw + Math.cos(S.h) * 3.5, tz = S.z - Math.cos(S.h) * 1.5 * fw - Math.sin(S.h) * 3.5;
-  let dx = tx - dog.x, dz = tz - dog.z, d = Math.hypot(dx, dz);
-  if (d > 70 || !dog.x) { dog.x = tx - Math.sin(S.h) * 8; dog.z = tz - Math.cos(S.h) * 8; dog.bark = 0; dx = tx - dog.x; dz = tz - dog.z; d = Math.hypot(dx, dz); }
-  const sp = d < 1 ? 0 : Math.min(d * 1.6, 24);
-  if (sp > 0) { dog.x += dx / d * sp * dt; dog.z += dz / d * sp * dt; dog.h += wrap(Math.atan2(dx, dz) - dog.h) * (1 - Math.exp(-8 * dt)); }
-  else dog.h += wrap(Math.atan2(S.x - dog.x, S.z - dog.z) - dog.h) * (1 - Math.exp(-3 * dt));
-  dog.ph += dt * (2 + sp * .9);
-  const gy = H(dog.x, dog.z), hop = sp > 8 ? Math.abs(Math.sin(dog.ph)) * .25 : 0;
-  dog.k.position.set(dog.x, gy + hop, dog.z); dog.k.rotation.y = dog.h;
-  const a = Math.min(sp / 6, 1) * .7;
-  dog.legs.forEach((l, i) => { l.rotation.x = Math.sin(dog.ph + (i === 0 || i === 3 ? 0 : Math.PI)) * a; });
-  dog.tail.rotation.y = Math.sin(t * (sp ? 6 : 12)) * .5; dog.head.rotation.x = sp ? .1 : Math.sin(t * .7) * .1;
-  if ((dog.bark -= dt) < 0 && state === 'play' && sp < .5 && Math.hypot(S.vx, S.vz) < .5) { dog.bark = 25 + Math.random() * 30; bark(); }
-}
 // ---------- Radars de vitesse ----------
 let radarBest = {};
 try { radarBest = JSON.parse(localStorage.getItem('hp-radar') || '{}') || {}; } catch (e) {}
@@ -3038,6 +3008,101 @@ function catchStep(dt, t) {
   caught.m.position.set(S.x + fx * .35 + fz * 1.1, S.y + 1.75 + Math.sin(t * 3) * .05, S.z + fz * .35 - fx * 1.1);
   caught.m.rotation.set(0, S.h + Math.sin(t * 14) * .25 * Math.min(1, caught.t), Math.sin(t * 9) * .1);
 }
+// ---------- Aurores boréales : rideaux de lumière qui ondulent, les nuits claires ----------
+const AUR_U = { t: { value: 0 }, k: { value: 0 } };
+const aurora = new THREE.Group();
+{
+  const mat = new THREE.ShaderMaterial({
+    uniforms: AUR_U, transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, fog: false,
+    vertexShader: `uniform float t;varying vec2 vUv;varying float vS;
+      void main(){vUv=uv;vec3 p=position;
+        // plis du rideau : plusieurs ondes lentes qui glissent le long du ruban
+        float w=sin(uv.x*18.+t*.35)*22.+sin(uv.x*41.-t*.6)*9.+sin(uv.x*7.+t*.15)*40.;
+        p.z+=w*(.6+uv.y*.8); p.y+=sin(uv.x*11.+t*.4)*18.*uv.y;
+        vS=sin(uv.x*90.+t*1.3+sin(uv.x*13.+t*.5)*4.);
+        gl_Position=projectionMatrix*modelViewMatrix*vec4(p,1.);}`,
+    fragmentShader: `uniform float t,k;varying vec2 vUv;varying float vS;
+      float h1(float x){return fract(sin(x*127.1)*43758.5);}
+      float n1(float x){float i=floor(x),f=fract(x);return mix(h1(i),h1(i+1.),f*f*(3.-2.*f));}
+      void main(){
+        float y=vUv.y;
+        // stries verticales qui bougent, bord bas net et lumineux, haut qui s'efface
+        float rays=.55+.45*n1(vUv.x*160.+t*.8)*(.6+.4*vS);
+        float base=smoothstep(0.,.06,y)*(1.-smoothstep(.12,1.,y));
+        float pulse=.65+.35*n1(vUv.x*6.-t*.25);
+        vec3 c=mix(vec3(.15,1.,.55),vec3(.55,.25,1.),smoothstep(.25,.85,y));
+        c=mix(c,vec3(1.,.35,.55),smoothstep(.75,1.,y)*.6);
+        c+=vec3(.5,1.,.7)*smoothstep(.1,0.,abs(y-.08))*.6;
+        float ends=smoothstep(0.,.12,vUv.x)*smoothstep(1.,.88,vUv.x);
+        gl_FragColor=vec4(c*rays*base*pulse*ends*k*.9,1.);}`,
+  });
+  for (const [a, r, y, w, h] of [[-.35, 620, 230, 1500, 300], [.3, 700, 300, 1300, 260], [-.05, 560, 180, 900, 220]]) {
+    const g = new THREE.PlaneGeometry(w, h, 160, 12); g.translate(0, h / 2, 0);
+    const m = new THREE.Mesh(g, mat); m.frustumCulled = false; m.renderOrder = -1;
+    m.position.set(Math.sin(a) * r, y, -Math.cos(a) * r); m.rotation.y = -a; aurora.add(m);
+  }
+  aurora.visible = false; scene.add(aurora);
+}
+// ---------- Étoiles filantes ----------
+const meteors = [];
+const mMeteor = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, fog: false });
+let meteorT = 6, auroraSeen = 0;
+function skyFxStep(dt, t) {
+  const clear = 1 - Math.max(weather, wx.cloud * .9, wx.fog);
+  const k = clamp((E.night - .45) / .35, 0, 1) * clamp(clear * 1.4 - .2, 0, 1) * (1 + wx.dust * .4);
+  AUR_U.k.value += (k - AUR_U.k.value) * (1 - Math.exp(-dt * .5)); AUR_U.t.value = t;
+  aurora.visible = AUR_U.k.value > .01; aurora.position.set(cam.position.x, cam.position.y, cam.position.z);
+  if (state === 'play' && AUR_U.k.value > .5 && (auroraSeen += dt) > 8) unlock('aurore');
+  if (k > .3 && (meteorT -= dt) < 0) {
+    meteorT = 3 + Math.random() * 9;
+    const m = new THREE.Mesh(new THREE.CylinderGeometry(.0, 1.6, 140, 5).rotateX(Math.PI / 2), mMeteor.clone());
+    const a = Math.random() * 6.3, r = 700, d = new THREE.Vector3(Math.random() - .5, -.25 - Math.random() * .25, Math.random() - .5).normalize();
+    m.position.set(cam.position.x + Math.cos(a) * r, cam.position.y + 380 + Math.random() * 200, cam.position.z + Math.sin(a) * r);
+    m.lookAt(m.position.clone().add(d)); m.userData = { d, life: .9 }; scene.add(m); meteors.push(m);
+  }
+  for (let i = meteors.length - 1; i >= 0; i--) {
+    const m = meteors[i], u = m.userData; u.life -= dt; m.position.addScaledVector(u.d, 520 * dt); m.material.opacity = clamp(u.life * 2, 0, 1) * k;
+    if (u.life <= 0) { scene.remove(m); m.geometry.dispose(); m.material.dispose(); meteors.splice(i, 1); }
+  }
+}
+// ---------- Big Air : un tremplin géant au milieu de La Grande Descente ----------
+const BIG = (() => {
+  const P = PISTES.find(p => p.name === 'La Grande Descente') || PISTES[0], i = Math.floor(P.pts.length * .42), a = P.pts[i], b = P.pts[i + 2], l = Math.hypot(b.x - a.x, b.z - a.z);
+  return { x: a.x, z: a.z, dx: (b.x - a.x) / l, dz: (b.z - a.z) / l, h: 6.5, len: 26, piste: P.name };
+})();
+{
+  const kb = kick;
+  kick = function (x, z) {
+    let k = kb(x, z);
+    if (Math.abs(x - BIG.x) + Math.abs(z - BIG.z) < 60) {
+      const px = x - BIG.x, pz = z - BIG.z, along = px * BIG.dx + pz * BIG.dz, lat = Math.abs(-px * BIG.dz + pz * BIG.dx);
+      if (along > -BIG.len && along < 0 && lat < 10) { const t = (along + BIG.len) / BIG.len; k += BIG.h * Math.pow(t, 2.2) * (1 - sm((lat - 7) / 3)); }
+    }
+    return k;
+  };
+  const e = { x: BIG.x - BIG.dx * (BIG.len + 25) - BIG.dz * 12, z: BIG.z - BIG.dz * (BIG.len + 25) + BIG.dx * 12 };
+  addSign(e.x, e.z, Math.atan2(-BIG.dx, -BIG.dz), ['Big Air', 'Tremplin géant'], '#ff5a1f');
+  const flags = [-9, 9].map(s => ({ x: BIG.x - BIG.dz * s, z: BIG.z + BIG.dx * s }));
+  scene.add(instanced(geoPole, mOrange, flags, (o, t) => { o.position.set(t.x, H(t.x, t.z) - .1, t.z); o.rotation.set(0, 0, 0); o.scale.setScalar(1.6); }));
+}
+let bigBest = 0, bigRun = null;
+try { bigBest = +localStorage.getItem('hp-bigair') || 0; } catch (e) {}
+function bigAirStep() {
+  if (state !== 'play') { bigRun = null; return; }
+  if (!bigRun && S.air && Math.hypot(S.x - BIG.x, S.z - BIG.z) < 10) bigRun = { x: S.x, z: S.z, y: S.y, top: S.y };
+  if (!bigRun) return;
+  bigRun.top = Math.max(bigRun.top, S.y);
+  if (!S.air) {
+    const d = Math.hypot(S.x - bigRun.x, S.z - bigRun.z), hgt = bigRun.top - bigRun.y; bigRun = null;
+    if (d < 12 || S.crash) return;
+    const rec = d > bigBest && !ADM.used; if (rec) { bigBest = d; try { localStorage.setItem('hp-bigair', d.toFixed(1)); } catch (_) {} }
+    S.tricks += Math.round(d * 8); toast('Big Air · ' + d.toFixed(1) + ' m', (rec ? 'Nouveau record' : 'Record ' + bigBest.toFixed(1) + ' m') + ' · ' + hgt.toFixed(1) + ' m de haut');
+    if (d >= 40) unlock('bigair');
+  }
+}
+ACH.push(['aurore', 'Lumières du nord', 'Regarder une aurore boréale'], ['bigair', 'Envolée', 'Sauter plus de 40 m sur le Big Air']);
+renderAch();
+TPS.push({ name: 'Big Air', x: BIG.x - BIG.dx * (BIG.len + 30), z: BIG.z - BIG.dz * (BIG.len + 30) });
 // ---------- Menu : onglets, réglages ----------
 const tabs = { tabPlay: 'subKeys', tabOnline: 'subOnline', tabDefis: 'subDefis', tabFish: 'subFish', tabSet: 'subSet' };
 for (const [b, sub] of Object.entries(tabs)) $(b).addEventListener('click', () => {
@@ -3327,7 +3392,7 @@ function frame(t) {
   else if (state === 'crash') crashStep(dt);
   updateChunks(S.x, S.z, false);
   updateLifts(t / 1000);
-  updateFish(t / 1000); updateFires(t / 1000); flakesStep(t / 1000); slalomStep(dt); ghostStep(dt); fireworksStep(dt); snowmenStep(dt); paraVisual(dt); dogStep(dt, t / 1000); radarStep(dt); catchStep(dt, t / 1000); sleighStep(dt, t / 1000); ambienceStep(dt);
+  updateFish(t / 1000); updateFires(t / 1000); flakesStep(t / 1000); slalomStep(dt); ghostStep(dt); fireworksStep(dt); snowmenStep(dt); paraVisual(dt); skyFxStep(dt, t / 1000); bigAirStep(dt); radarStep(dt); catchStep(dt, t / 1000); sleighStep(dt, t / 1000); ambienceStep(dt);
   updateAnimals(dt); updateBirds(t / 1000); achievementsStep(dt);
   updateVillagers(dt); updateNpcSkiers(dt);
   if (mapRow < MAPN) buildMapRows(6);

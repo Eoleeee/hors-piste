@@ -54,7 +54,6 @@ Un seul fichier : `index.html`. Three.js r128 est chargé depuis cdnjs. Les sons
 - **Traîneau du Père Noël** : la nuit, il tourne au-dessus des villages, grelots compris.
 - **O** : enregistre une photo du jeu (PNG).
 - **Parapente** (G) : décolle avec de l'élan, les pentes face au vent te portent.
-- **Moka**, un chien qui te suit partout.
 - **Radars** sur La Directe, Le Mur et La Grande Descente, avec record.
 - 25 succès au total.
 - **Post-traitement** (qualité haute) : anticrénelage, netteté locale, ombres bleutées, halo la nuit, flou de vitesse, vignette, grain.
@@ -71,3 +70,5 @@ Un seul fichier : `index.html`. Three.js r128 est chargé depuis cdnjs. Les sons
 - **7 météos** : grand beau, voilé, brouillard, neige, gros flocons, tempête (rafales), grand froid (poudre de diamant).
 - **Sons de neige** refaits : souffle, chuintement et crissements selon la neige.
 - **Caméra à l’épaule** (par défaut) : clic pour verrouiller la souris, elle tourne la caméra librement, Échap pour libérer ; C : plongeante / subjective.
+- **Aurores boréales** les nuits claires (au nord), **étoiles filantes**.
+- **Big Air** : tremplin géant sur La Grande Descente (TP « Big Air »), distance et record.
