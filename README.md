@@ -70,4 +70,4 @@ Un seul fichier : `index.html`. Three.js r128 est chargé depuis cdnjs. Les sons
 - **Poissons modélisés** par espèce, et la prise s'affiche dans tes mains.
 - **7 météos** : grand beau, voilé, brouillard, neige, gros flocons, tempête (rafales), grand froid (poudre de diamant).
 - **Sons de neige** refaits : souffle, chuintement et crissements selon la neige.
-- **Caméra** refaite : poursuite (par défaut), plongeante, subjective ; touche C pour changer, mémorisée.
+- **Caméra à l’épaule** (par défaut) : clic pour verrouiller la souris, elle tourne la caméra librement, Échap pour libérer ; C : plongeante / subjective.

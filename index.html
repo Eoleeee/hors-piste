@@ -1604,7 +1604,17 @@ const ptr = e => { ptrN = clamp((e.clientX - innerWidth / 2) / (innerWidth * .3)
 // clic droit : regarder autour ; molette : zoom
 let lookYaw = 0, lookPitch = 0, zoom = 1, looking = false, lookIdle = 0, lx = 0, ly = 0;
 cv.addEventListener('contextmenu', e => e.preventDefault());
+// caméra à l'épaule : un clic verrouille la souris, elle tourne la caméra librement (Échap pour la libérer)
+let lockHint = false;
+document.addEventListener('mousemove', e => {
+  if (document.pointerLockElement !== cv) return;
+  lookYaw -= e.movementX * .0026; lookPitch = clamp(lookPitch + e.movementY * .002, -.6, 1); lookIdle = 0;
+});
 cv.addEventListener('pointerdown', e => {
+  if (e.button === 0 && e.pointerType === 'mouse' && state === 'play' && camMode !== 'high') {
+    if (document.pointerLockElement !== cv) { try { cv.requestPointerLock(); } catch (_) {} if (!lockHint) { lockHint = true; toast('Caméra à la souris', 'Échap pour libérer le curseur'); } }
+    return;
+  }
   if (e.button === 2 || e.button === 1) { looking = true; lx = e.clientX; ly = e.clientY; try { cv.setPointerCapture(e.pointerId); } catch (_) {} return; }
   held++; if (held > 1 && state === 'play') keys.jump = true; ptr(e);
 });
@@ -1962,7 +1972,7 @@ function fishStep(dt, t) {
 const XAX = new THREE.Vector3(1, 0, 0), ZAX = new THREE.Vector3(0, 0, 1), qP = new THREE.Quaternion();
 let camMode = 'third', vRoll = 0;
 try { const c = localStorage.getItem('hp-cam'); if (['third', 'high', 'fps'].includes(c)) camMode = c; } catch (e) {}
-const CAM_NAMES = { third: 'Caméra poursuite', high: 'Caméra plongeante', fps: 'Vue subjective' };
+const CAM_NAMES = { third: 'Caméra à l\u2019épaule', high: 'Caméra plongeante', fps: 'Vue subjective' };
 let camY = null, camLift = 0;
 cam.near = camMode === 'fps' ? .08 : .5; cam.updateProjectionMatrix();
 const meQ = new THREE.Quaternion(), qR = new THREE.Quaternion();
@@ -2008,7 +2018,31 @@ function updateSkier(dt) {
   placeCarrier();
 }
 let camYaw = 0;
+// caméra à l'épaule (façon jeu d'action à la troisième personne) : pivot au-dessus de la tête, décalée à droite,
+// la souris la fait tourner librement ; en mouvement elle revient doucement derrière après un moment sans souris
+const tpsV = new THREE.Vector3();
+function tpsCamera(dt, sp) {
+  const wantYaw = S.ride ? S.ride.rot : sp > 3 ? Math.atan2(S.vx, S.vz) : camYaw;
+  camYaw = wrap(camYaw + wrap(wantYaw - camYaw) * (1 - Math.exp(-(S.air ? .6 : S.ride ? 2.5 : 2) * dt)));
+  if ((lookIdle += dt) > 1.6 && !looking && (sp > 4 || S.ride)) { const k = Math.exp(-1.1 * dt); lookYaw = wrap(lookYaw) * k; lookPitch *= k; }
+  if (camY === null || camSnap || Math.abs(S.y - camY) > 40) camY = S.y;
+  camY += (S.y - camY) * (1 - Math.exp(-(S.air ? 4 : 12) * dt));
+  const yaw = camYaw + lookYaw, el = .26 + lookPitch * .75, ride = S.ride ? (S.ride.type === 'tram' ? 2.2 : 1.5) : 1;
+  let dist = (4.6 + Math.min(sp, 30) * .045) * zoom * ride;
+  const fx = Math.sin(yaw), fz = Math.cos(yaw), rx = -fz, rz = fx; // droite de la caméra
+  const px = S.x + rx * .7, py = camY + 2.5, pz = S.z + rz * .7;  // pivot à l'épaule
+  // le relief ne passe jamais entre la caméra et le skieur : on rapproche la caméra
+  for (let i = 1; i <= 6; i++) {
+    const d = dist * i / 6, x = px - fx * Math.cos(el) * d, z = pz - fz * Math.cos(el) * d, y = py + Math.sin(el) * d;
+    if (H(x, z) + .5 > y) { dist = Math.max(1.6, d * .85); break; }
+  }
+  tpsV.set(px - fx * Math.cos(el) * dist, py + Math.sin(el) * dist, pz - fz * Math.cos(el) * dist);
+  tpsV.y = Math.max(tpsV.y, H(tpsV.x, tpsV.z) + .6);
+  cam.position.copy(tpsV);
+  camLook.set(px + fx * 6, py - 1.5 - Math.sin(el) * 5, pz + fz * 6);
+}
 function updateCamera(dt, t) {
+  if (state !== 'play' && document.pointerLockElement) document.exitPointerLock();
   const sp = Math.hypot(S.vx, S.vz);
   let want, look;
   if (state === 'menu') {
@@ -2031,6 +2065,8 @@ function updateCamera(dt, t) {
   } else {
     // derrière le skieur, dans le sens de la glisse ; en l'air on garde le cap (vrilles lisibles)
     const high = camMode === 'high';
+    if (!high) { tpsCamera(dt, sp); want = tmp.copy(cam.position); look = lookV.copy(camLook); }
+    else {
     const wantYaw = S.ride ? S.ride.rot : sp > 3 ? Math.atan2(S.vx, S.vz) : S.h;
     camYaw = wrap(camYaw + wrap(wantYaw - camYaw) * (1 - Math.exp(-(S.air ? .7 : S.ride ? 3 : 2.4) * dt)));
     if (!looking && (lookIdle += dt) > 2.5) { const k = Math.exp(-.8 * dt); lookYaw *= k; lookPitch *= k; }
@@ -2050,8 +2086,9 @@ function updateCamera(dt, t) {
     // on vise le relief devant : dans une pente raide on regarde vers le bas, pas le ciel
     const ly = high ? camY : Math.min(camY + 1.2, (camY + H(ax, az)) / 2 + .6);
     look = lookV.set(ax, ly + Math.max(0, -lookPitch) * 10, az);
+    }
   }
-  const fov = 48 + clamp((sp - 8) * .45, 0, 12); if (Math.abs(cam.fov - fov) > .05) { cam.fov += (fov - cam.fov) * (1 - Math.exp(-3 * dt)); cam.updateProjectionMatrix(); }
+  const fov = (camMode === 'third' ? 60 : 48) + clamp((sp - 8) * .45, 0, camMode === 'third' ? 16 : 12); if (Math.abs(cam.fov - fov) > .05) { cam.fov += (fov - cam.fov) * (1 - Math.exp(-3 * dt)); cam.updateProjectionMatrix(); }
   // en jeu la caméra est calculée autour du skieur (déjà lissée) : aucun retard qui grandit avec la vitesse
   const k = camSnap || state !== 'menu' ? 1 : 1 - Math.exp(-1.2 * dt); camSnap = false;
   cam.position.lerp(want, k); camLook.lerp(look, k); cam.lookAt(camLook);
