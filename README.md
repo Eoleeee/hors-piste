@@ -72,3 +72,10 @@ Un seul fichier : `index.html`. Three.js r128 est chargé depuis cdnjs. Les sons
 - **Caméra à l’épaule** (par défaut) : clic pour verrouiller la souris, elle tourne la caméra librement, Échap pour libérer ; C : plongeante / subjective.
 - **Aurores boréales** les nuits claires (au nord), **étoiles filantes**.
 - **Big Air** : tremplin géant sur La Grande Descente (TP « Big Air »), distance et record.
+
+## Grande mise à jour visuelle et sonore
+- **Modèles refaits** : skieurs et habitants, chalets en rondins, arbres, rochers, chamois, télésièges, téléphérique, moto et motoneige.
+- **Villages** : église à clocher, marché de Noël, guirlandes, râteliers à skis, feux animés.
+- **Rendu** : relief fin de la neige, damage, roche stratifiée, nuages, lune, ombres de nuages, reflets, eau des lacs, traces creusées, nuages de poudre, lampe frontale la nuit.
+- **Sons** : musique générée qui suit l'heure, la météo et la vitesse ; moteurs ; remontées ; cloches ; oiseaux et chouette ; arbres frôlés.
+- **Avalanches** en hors-piste raide dans la poudreuse.
