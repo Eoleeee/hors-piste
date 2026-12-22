@@ -79,3 +79,4 @@ Un seul fichier : `index.html`. Three.js r128 est chargé depuis cdnjs. Les sons
 - **Rendu** : relief fin de la neige, damage, roche stratifiée, nuages, lune, ombres de nuages, reflets, eau des lacs, traces creusées, nuages de poudre, lampe frontale la nuit.
 - **Sons** : musique générée qui suit l'heure, la météo et la vitesse ; moteurs ; remontées ; cloches ; oiseaux et chouette ; arbres frôlés.
 - **Avalanches** en hors-piste raide dans la poudreuse.
+- **Deuxième passe sur les modèles** : moto, motoneige, planche, luge, trottinette, traîneau et rennes, lièvres, oiseaux, bonshommes, pontons et barques, camps de pêche, terrasse du refuge, gares, pylônes, panneaux, portes de slalom, parapente ; grain du bois et du tissu ; habitants plus variés (enfants, chapkas).
